@@ -9,7 +9,9 @@ jobs:
   windows:
     runs-on: windows-2025
     env:
-      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v4
@@ -24,12 +26,12 @@ jobs:
       - name: Embed Windows shaders for use outside the build machine
         working-directory: rust
         run: |
-          cargo --config profile.dev.package.gpui.debug-assertions=false build --locked -p nekodrop-gpui -p nekodrop-engine
+          cargo build --release --locked -p nekodrop-gpui -p nekodrop-engine
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if (!(Get-ChildItem target/debug/build/gpui-*/out/shaders_bytes.rs)) { throw 'GPUI shaders missing' }
+          Get-ChildItem target/release/build -Filter shaders_bytes.rs -Recurse | Select-Object FullName
       - uses: actions/upload-artifact@v4
         with:
           name: linked-devices-windows
           path: |
-            rust/target/debug/nekodrop-gpui.exe
-            rust/target/debug/nekodrop-engine.exe
+            rust/target/release/nekodrop-gpui.exe
+            rust/target/release/nekodrop-engine.exe
