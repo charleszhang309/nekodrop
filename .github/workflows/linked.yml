@@ -19,7 +19,8 @@ jobs:
           cache-on-failure: true
       - name: Linked devices tests
         working-directory: rust
-        run: cargo test --locked -p nekodrop-core -p nekodrop-gpui linked_
+        run: |
+          cargo test --locked -p nekodrop-core -p nekodrop-gpui -p nekodrop-plugin-sdk -p nekodrop-localsend -- linked_ l10n_self_test_and_formatting npp_user_v3_isolation_sanitization_and_dynamic_network
       - name: Build Windows client and protocol engine
         working-directory: rust
         run: cargo build --locked -p nekodrop-gpui -p nekodrop-engine

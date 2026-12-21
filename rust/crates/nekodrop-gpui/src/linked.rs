@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 pub(super) struct Panel {
     page: PageMode,
     ignored: Vec<String>,
+    pending: Vec<String>,
+    selected: Vec<Value>,
 }
 #[derive(Clone, Default)]
 enum PageMode {
@@ -32,6 +34,8 @@ impl Panel {
         !matches!(self.page, PageMode::Closed)
     }
     pub(super) fn close(&mut self) {
+        self.pending.clear();
+        self.selected.clear();
         self.page = PageMode::Closed;
     }
     fn draft(&mut self) -> &mut Group {
@@ -40,6 +44,38 @@ impl Panel {
         };
         draft
     }
+}
+// Legacy defaults can resolve by name. A collision can only inhibit an
+// automatic dispatch, never establish a link or choose an alternative.
+pub(super) fn overlaps_defaults(book: &Book, raw: &[String]) -> bool {
+    nekodrop_core::default_target::DefaultDevices::load(raw)
+        .iter()
+        .any(|target| {
+            book.groups.iter().flat_map(|g| &g.entries).any(|e| {
+                e.protocol == target.protocol
+                    && (e.name.trim().eq_ignore_ascii_case(target.name.trim())
+                        || (!e.stable.is_empty() && e.stable.eq_ignore_ascii_case(&target.key)))
+            })
+        })
+}
+pub(super) fn check_batch(book: &Book, peers: &[Value], commands: &[Value]) -> bool {
+    let mut groups = std::collections::HashSet::new();
+    let mut ids = std::collections::HashSet::new();
+    !commands.is_empty()
+        && commands.iter().all(|cmd| {
+            let guard = &cmd["linkGuard"];
+            let Some(p) = peers
+                .iter()
+                .find(|p| p["id"] == cmd["deviceIds"][0] && available(p))
+            else {
+                return false;
+            };
+            guard["revision"] == book.revision
+                && guard["generation"] == p["generation"]
+                && guard["protocol"] == p["protocol"]
+                && ids.insert(field(p, "id"))
+                && book.owner(p).is_none_or(|g| groups.insert(&g.id))
+        })
 }
 fn status(e: &Entry, p: Option<&Value>) -> String {
     L::t(match p {
@@ -57,12 +93,22 @@ pub(super) fn cards(book: &Book, peers: &[Value], panel: &Panel) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     for p in peers {
         // Never collapse an incoming request, including one attached to a real peer.
-        if p["forAsk"] == true || !p["ask"].is_null() {
+        if p["forAsk"] == true || !p["ask"].is_null() || p["busy"] == true && p["stale"] == true {
             cards.push(p.clone());
             continue;
         }
+        // Keep stale rows for cancellation and receive controls only.
+        if p["stale"] == true
+            && book.groups.iter().flat_map(|g| &g.entries).any(|e| {
+                e.protocol == field(p, "protocol")
+                    && ((!e.session.is_empty() && e.session == field(p, "generation"))
+                        || (!e.stable.is_empty() && e.stable == field(p, "stableKey")))
+            })
+        {
+            continue;
+        }
         let Some(group) = book.owner(p) else {
-            let mut raw = p.clone();
+            let mut raw = (*p).clone();
             let hits = book.suggestions(p, peers);
             if !hits.is_empty() && !panel.ignored.iter().any(|x| p["generation"] == *x) {
                 raw["protocolLabel"] = json!(format!(
@@ -92,7 +138,7 @@ pub(super) fn cards(book: &Book, peers: &[Value], panel: &Panel) -> Vec<Value> {
             .copied()
             .find(|v| v["busy"] == true || !field(v, "status").is_empty())
             .unwrap_or(members[0]);
-        let mut card = main.clone();
+        let mut card = (*main).clone();
         card["rawId"] = main["id"].clone();
         card["id"] = json!(format!("group:{}", group.id));
         card["group"] = json!(group.id);
@@ -160,6 +206,32 @@ fn description(p: &Value) -> String {
     )
 }
 impl Ui {
+    /// A floating-window drop can contain several cards. Resolve every group
+    /// before dispatch, so closing the picker cannot partially send the batch.
+    pub(super) fn float_links(&mut self, ids: &[String], items: Vec<String>) {
+        self.links_ui.close();
+        for id in ids {
+            if let Some(group) = id.strip_prefix("group:") {
+                if !self.links_ui.pending.iter().any(|s| s == group) {
+                    self.links_ui.pending.push(group.into());
+                }
+            } else if let Some(p) = self
+                .state
+                .raw_peers
+                .iter()
+                .find(|p| p["id"] == *id && available(p) && self.state.links.owner(p).is_none())
+            {
+                self.links_ui.selected.push(p.clone())
+            } else {
+                self.links_ui.close();
+                self.links_ui.home();
+                return;
+            }
+        }
+        if let Some(group) = self.links_ui.pending.pop() {
+            self.link_send(group, (!items.is_empty()).then_some(items));
+        }
+    }
     pub(super) fn link_send(&mut self, id: String, files: Option<Vec<String>>) {
         self.links_ui.page = PageMode::Send(id, files)
     }
@@ -196,8 +268,26 @@ impl Ui {
         }
     }
     fn linked_transfer(&mut self, p: &Value, files: Option<Vec<String>>) {
-        let mut args = json!({"deviceIds":[p["id"]],"files":files,"linkGuard":{"protocol":p["protocol"],"generation":p["generation"]}});
+        self.links_ui.selected.push(p.clone());
+        if let Some(next) = self.links_ui.pending.pop() {
+            self.link_send(next, files);
+            return;
+        }
+        let mut commands:Vec<_>=self.links_ui.selected.iter().map(|peer|
+            json!({"deviceIds":[peer["id"]],"files":files,"linkGuard":{"protocol":peer["protocol"],"generation":peer["generation"],"revision":self.state.links.revision}})
+        ).collect();
         self.links_ui.close();
+        if commands.len() > 1 {
+            let paths = files.unwrap_or_else(|| self.state.files.clone());
+            for args in &mut commands {
+                args["files"] = json!(paths);
+            }
+            self.dispatch(Action::LinkedBatch(commands));
+            return;
+        }
+        let Some(mut args) = commands.pop() else {
+            return;
+        };
         if args["files"].is_null() && self.state.files.is_empty() {
             let Some(l) = self.live.clone() else { return };
             std::thread::spawn(move || {
@@ -412,7 +502,7 @@ impl Ui {
                     body = body.child(line)
                 }
                 let mut b = book.clone();
-                let mut group = g.clone();
+                let mut group = (*g).clone();
                 group.name = name.read(cx).text.trim().to_owned();
                 b.groups.retain(|x| x.id != g.id && !merged.contains(&x.id));
                 if group.entries.len() >= 2 {
@@ -515,6 +605,38 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linked_batch_rejects_duplicates_and_stale_selection() {
+        let mut peers:Vec<_>=(0..3).map(|i|json!({"generation":format!("g{i}"),"id":format!("p{i}"),"name":"Same","protocol":format!("proto{i}")})).collect();
+        let mut group = Group::new("Tablet".into());
+        group.entries = peers[..2].iter().map(Entry::capture).collect();
+        let mut book = Book {
+            groups: vec![group],
+            ..Default::default()
+        };
+        let command = |i| json!({"deviceIds":[format!("p{i}")],"linkGuard":{"generation":format!("g{i}"),"protocol":format!("proto{i}"),"revision":0}});
+        assert!(!check_batch(&book, &peers, &[command(0), command(1)]));
+        assert!(!check_batch(&book, &peers, &[command(0), command(0)]));
+        let cmds = [command(0), command(2)];
+        assert!(check_batch(&book, &peers, &cmds));
+        for (k, v) in [
+            ("presence", json!("offline")),
+            ("busy", json!(true)),
+            ("unsupported", json!(true)),
+            ("stale", json!(true)),
+            ("generation", json!("other")),
+        ] {
+            let mut changed = peers.clone();
+            changed[0][k] = v;
+            assert!(!check_batch(&book, &changed, &cmds));
+        }
+        book.revision += 1;
+        assert!(!check_batch(&book, &peers, &cmds));
+        peers[0]["protocol"] = json!("airdrop");
+        book.groups[0].entries[0] = Entry::capture(&peers[0]);
+        assert!(overlaps_defaults(&book, &["airdrop\nSame\nSame".into()]));
+        assert!(!overlaps_defaults(&book, &["airdrop\nOther\nOther".into()]));
+    }
     #[test]
     fn linked_cards_keep_requests_and_active_transfer_separate() {
         let mut peers:Vec<_>=(0..4).map(|i|json!({"generation":format!("g{i}"),"id":format!("p{i}"),"name":"Same","protocol":format!("proto{i}")})).collect();

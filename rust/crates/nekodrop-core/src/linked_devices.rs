@@ -157,7 +157,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     fn peers() -> Vec<Value> {
-        (0..4).map(|i|json!({"name":"Phone","model":"A","protocol":["airdrop","localsend","plugin:sample","quickshare"][i],
+        ["airdrop","localsend","plugin:sample","quickshare"].into_iter().enumerate().map(|(i,protocol)|json!({"name":"Phone","model":"A","protocol":protocol,
         "generation":format!("run{i}"),"stableKey":if i==1||i==2{format!("key{i}")}else{String::new()}})).collect()
     }
     fn book(p: &[Value]) -> Book {

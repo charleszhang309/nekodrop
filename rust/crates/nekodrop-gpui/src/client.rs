@@ -187,6 +187,7 @@ impl Ui {
         let cancel_id=peer["rawId"].as_str().unwrap_or(&id).to_owned();
         let suggested=peer["suggested"]==true;
         let source=peer.clone();
+        let drop_source=source.clone();
         let menu_group=group.clone();
         let drop_group=group.clone();
         let target = id.clone();
@@ -194,7 +195,7 @@ impl Ui {
         let protocol=peer["protocol"].as_str().unwrap_or_default().to_string();
         let hover_id = id.clone();
         let busy = peer["canCancel"] == true;
-        let available = group.is_some() || peer["forAsk"] != true && peer["stale"] != true && peer["unsupported"] != true;
+        let available = group.is_some() || peer["presence"]!="offline" && peer["forAsk"] != true && peer["stale"] != true && peer["unsupported"] != true;
         press(d.when(available && !busy,|d|d.drag_over::<ExternalPaths>(|s,_,_,_|{
             s.rounded(px(10.)).bg(rgb(TINT)).border_color(rgb(TEAL))
         })), 5000 + i, cx, move |s, _, cx| {
@@ -235,7 +236,11 @@ impl Ui {
         }))
         .on_drop(cx.listener(move |s, drop: &ExternalPaths, _, cx| {
             cx.stop_propagation();
-            if let Some(group)=&drop_group {
+            if suggested && !busy {
+                s.stage_files(Self::paths(drop));
+                s.link_from(&drop_source,cx);
+                cx.notify()
+            } else if let Some(group)=&drop_group {
                 if !busy {s.link_send(group.clone(),Some(Self::paths(drop)));cx.notify();}
             } else if available && !busy {
                 s.dispatch(Action::Transfer(

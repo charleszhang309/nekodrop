@@ -990,6 +990,19 @@ mod tests {
     }
 
     #[test]
+    fn linked_optional_metadata_is_backward_compatible(){
+        let (ctx,out,_) = make_ctx();
+        let scope="b".repeat(64);
+        ctx.emit_peer("one","Phone",None);
+        ctx.emit_peer_status("one","Phone",None,Some(false),Some(&scope));
+        ctx.emit_peer_status("one","Phone",None,None,Some("invalid"));
+        let events=out.values();
+        assert_eq!(events[0],events[2]);
+        assert_eq!(events[1]["stableScope"],scope);
+        assert_eq!(events[1]["presence"],"offline");
+    }
+
+    #[test]
     fn emitters_produce_expected_protocol_messages() {
         let (ctx, stdout, stderr) = make_ctx();
 

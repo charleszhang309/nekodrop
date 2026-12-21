@@ -442,6 +442,7 @@ impl Ui {
             .find(|h| h.read(cx).is_ok_and(|u| u.page == page))
         {
             let _ = existing.update(cx, |ui, w, cx| {
+                if page==Send && self.links_ui.open(){ui.links_ui=self.links_ui.clone();cx.notify();}
                 if page==Main {
                     ui.navigate(settings,w,cx);
                 }
@@ -466,7 +467,7 @@ impl Ui {
         child.scene = Default::default();
         child.start = Instant::now();
         child.plugin_peer=None;
-        child.links_ui=Default::default();
+        if page!=Send{child.links_ui=Default::default();}
         child.recv_popup = None;
         child.quick_popup = None;
         child.language_open = None;

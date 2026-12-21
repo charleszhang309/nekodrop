@@ -52,7 +52,12 @@ pub fn open(parent: &Ui, cx: &mut App) {
         .filter_map(|h| h.downcast::<Finder>())
         .next()
     {
-        let _ = existing.update(cx, |_, w, _| w.activate_window());
+        let _ = existing.update(cx, |s, w, cx|{
+            if parent.links_ui.open(){
+                s.ui.update(cx,|ui,cx|{ui.links_ui=parent.links_ui.clone();cx.notify()});
+            }
+            w.activate_window()
+        });
         return;
     }
     let mut state = parent.clone();

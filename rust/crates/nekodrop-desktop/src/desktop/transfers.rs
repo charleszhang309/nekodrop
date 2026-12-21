@@ -584,6 +584,7 @@ impl Transfers {
     }
 
     fn prune_results(&mut self) {
+        self.links.retain(|id,_|self.peers.iter().any(|p|&p.id==id));
         self.stale.retain(|id, _| self.peers.iter().any(|p| &p.id == id));
         self.outcomes.retain(|id, _| self.peers.iter().any(|p| &p.id == id));
         self.reset_at.retain(|id, _| self.peers.iter().any(|p| &p.id == id));
@@ -692,7 +693,8 @@ impl Transfers {
                 let (stable,presence)=link_identity(protocol,id,msg);
                 let link=self.links.entry(id.into()).or_default();
                 if fresh || link.0.is_empty() || link.1 != stable ||
-                    (stable.is_empty() && (p.name!=field(msg,"name") || p.model!=field(msg,"model") || link.2!=presence)) {
+                    (stable.is_empty() && (p.name!=field(msg,"name") || p.model!=field(msg,"model") || link.2!=presence
+                        || msg["address"].as_str().is_some_and(|address|address!=p.address))) {
                     link.0=Uuid::new_v4().to_string();
                 }
                 link.1=stable;
@@ -1384,6 +1386,22 @@ mod transfer_parity {
 
     fn air(core: &CoreRuntime, tr: &mut Transfers, data: Value) {
         tr.event(core, &json!({"protocol":"airdrop","data":data})).unwrap();
+    }
+
+    #[test]
+    fn linked_reappearance_invalidates_session_even_with_reused_handle(){
+        with_airdrop(|core,tr|{
+            let event=json!({"event":"peer","id":"fe80::1","name":"iPad","targetId":"airdrop:one"});
+            air(core,tr,event.clone());
+            let rows=||Settings::default();
+            let entry=nekodrop_core::linked_devices::Entry::capture(&tr.devices(&rows())[0]);
+            air(core,tr,event.clone());
+            assert!(entry.resolve(&tr.devices(&rows())).is_some());
+            air(core,tr,json!({"event":"peer_gone","id":"fe80::1"}));
+            assert!(entry.resolve(&tr.devices(&rows())).is_none());
+            air(core,tr,event);
+            assert!(entry.resolve(&tr.devices(&rows())).is_none());
+        });
     }
 
     #[test]

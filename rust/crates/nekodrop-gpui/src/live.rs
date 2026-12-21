@@ -184,6 +184,7 @@ impl Desktop {
 }
 pub enum Action {
     Links(nekodrop_core::linked_devices::Book),
+    LinkedBatch(Vec<Value>),
     App(usize,u64,String,Value),
     Race(Value),
     Mcp(bool, bool),
@@ -1187,6 +1188,28 @@ async fn run(
                         }
                     }
                     Action::Dismiss => { s.error.clear(); }
+                    Action::LinkedBatch(commands)=>{
+                        dispatch=None;
+                        tr.cancel_defaults();
+                        let peers=tr.devices(&settings);
+                        if !crate::linked::check_batch(&s.links,&peers,&commands) ||
+                            commands.iter().any(|args|s.race["dir"]==0 && race.matches_staged(&d,&s,args)
+                                && !tr.race_recipient(&args["deviceIds"],s.race["protocol"].as_str().unwrap_or(""))){
+                            s.error=L::t("link.changed");
+                        }else{
+                            for args in &commands{
+                                if let Err(e)=tr.command(&d,"send_to_devices",args){s.error=e;break}
+                            }
+                            if s.error.is_empty(){
+                                let mut staged=d.staged.lock().unwrap();
+                                if commands[0]["files"]==json!(&*staged){staged.clear()}
+                            }
+                        }
+                    }
+                    Action::Transfer("send_to_devices",args) if args.get("linkGuard").is_some()
+                        && args["linkGuard"]["revision"]!=s.links.revision=>{
+                        s.error=L::t("link.changed");
+                    }
                     Action::Transfer("send_to_devices",args) if s.race["dir"]==0
                         && race.matches_staged(&d,&s,&args)
                         && !tr.race_recipient(&args["deviceIds"],s.race["protocol"].as_str().unwrap_or(""))=>{
@@ -1220,7 +1243,8 @@ async fn run(
                     }
                     Action::Explorer(files,automatic)=>{
                         tr.merge_batch(&mut d.staged.lock().unwrap(),files);
-                        dispatch=(automatic && !s.finder_look && !settings.default_devices.is_empty())
+                        dispatch=(automatic && !s.finder_look && !settings.default_devices.is_empty()
+                            && !crate::linked::overlaps_defaults(&s.links,&settings.default_devices))
                             .then(||(tr.batch,std::time::Instant::now()+Duration::from_millis(260)));
                     }
                     Action::SendVisible(on)=>{
@@ -1337,7 +1361,7 @@ async fn run(
                             s.error=L::t("link.changed");
                         } else {
                             match d.core.update_settings(&json!({"LinkedDevices":book.save()})) {
-                                Ok(())=>{book.revision+=1;s.links=book;}
+                                Ok(())=>{dispatch=None;tr.cancel_defaults();book.revision+=1;s.links=book;}
                                 Err(e)=>s.error=e.to_string(),
                             }
                         }
