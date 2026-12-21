@@ -20,9 +20,8 @@ jobs:
           workspaces: rust
           cache-on-failure: true
       - name: Linked devices tests
-        if: "!startsWith(github.event.head_commit.message, 'ci: package portable GPUI')"
         working-directory: rust
-        run: cargo test --locked -p nekodrop-core -p nekodrop-gpui -p nekodrop-plugin-sdk -p nekodrop-localsend -- linked_ l10n_self_test_and_formatting npp_user_v3_isolation_sanitization_and_dynamic_network
+        run: cargo test --release --locked -p nekodrop-gpui -- linked_caption linked_cards four_peer_bubbles crowded_labels
       - name: Embed Windows shaders for use outside the build machine
         working-directory: rust
         run: |

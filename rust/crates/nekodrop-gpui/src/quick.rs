@@ -190,7 +190,7 @@ impl Ui {
             y += 32.;
         }
         }
-        menu=menu.child(click(at(10.,y,240.,30.).child(txt(4.,15.,231.,L::t("link.manage"),12.,TEAL)),71125,cx,|s,_,_|{
+        menu=menu.child(click(at(10.,y,240.,30.).child(txt(4.,15.,231.,L::t("link.manage"),12.,INK)),71125,cx,|s,_,_|{
             s.quick_popup=None;s.links_ui.home()
         }));
         y+=30.;

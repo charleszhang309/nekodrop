@@ -174,7 +174,7 @@ impl Ui {
             s.dispatch(Action::Transfer("toggle_default_device",json!({"deviceId":device_id})))
         }));
         let selected=device.clone();
-        panel=panel.child(click(at(6.,38.,222.,32.).child(txt(32.,16.,187.,L::t("link.manage"),12.,TEAL)),80998,cx,move|s,_,cx|{
+        panel=panel.child(click(at(6.,38.,222.,32.).child(txt(32.,16.,187.,L::t("link.manage"),12.,INK)),80998,cx,move|s,_,cx|{
             s.plugin_peer=None;s.link_from(&selected,cx);
         }));
         if !actions.is_empty(){panel=panel.child(at(9.,74.,218.,1.).bg(rgb(EDGE)));}

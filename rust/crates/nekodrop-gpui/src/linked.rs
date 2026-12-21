@@ -149,6 +149,8 @@ pub(super) fn cards(book: &Book, peers: &[Value], panel: &Panel) -> Vec<Value> {
             .iter()
             .filter(|v| v["presence"] != "unknown")
             .count();
+        card["routeLabels"] = json!(members.iter().map(|p|field(p,"protocolLabel")).collect::<Vec<_>>());
+        card["onlineCount"] = json!(format!("{}/{}",count,group.entries.len()));
         card["protocolLabel"] = json!(format!(
             "{}/{} · {}",
             count,
@@ -182,7 +184,8 @@ fn row(text: String, accent: bool) -> Div {
         .when(accent, |d| d.bg(rgb(TINT)))
         .hover(|d| d.bg(rgb(TINT)))
         .child(
-            label(text, 12., if accent { TEAL } else { INK })
+            label(text, 12., INK)
+                .when(accent, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .min_w_0()
                 .truncate(),
         )
