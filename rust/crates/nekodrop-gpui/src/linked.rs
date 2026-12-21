@@ -604,7 +604,7 @@ impl Ui {
 
 #[cfg(test)]
 mod tests {
-    use super::{Book, Entry, Group, Panel, Value, cards, check_batch, json, overlaps_defaults};
+    use super::{Book, Entry, Group, Panel, cards, check_batch, json, overlaps_defaults};
     #[test]
     fn linked_batch_rejects_duplicates_and_stale_selection() {
         let mut peers:Vec<_>=(0..3).map(|i|json!({"generation":format!("g{i}"),"id":format!("p{i}"),"name":"Same","protocol":format!("proto{i}")})).collect();

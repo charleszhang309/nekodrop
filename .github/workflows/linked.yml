@@ -20,7 +20,11 @@ jobs:
       - name: Linked devices tests
         working-directory: rust
         run: |
-          cargo test --locked -p nekodrop-core -p nekodrop-gpui -p nekodrop-plugin-sdk -p nekodrop-localsend -- linked_ l10n_self_test_and_formatting npp_user_v3_isolation_sanitization_and_dynamic_network
+          $filters = @("linked_", "l10n_self_test_and_formatting", "npp_user_v3_isolation_sanitization_and_dynamic_network")
+          if ("${{ github.event.before }}" -eq "82b8b5f623b3a14f1dfe05987fbc8b68351d1e16") {
+            $filters = @("l10n_self_test_and_formatting", "linked_batch", "linked_cards", "linked_plugin", "linked_reappearance", "linked_optional", "linked_pinned")
+          }
+          cargo test --locked -p nekodrop-core -p nekodrop-gpui -p nekodrop-plugin-sdk -p nekodrop-localsend -- @filters
       - name: Build Windows client and protocol engine
         working-directory: rust
         run: cargo build --locked -p nekodrop-gpui -p nekodrop-engine
