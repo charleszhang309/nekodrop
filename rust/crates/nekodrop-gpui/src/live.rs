@@ -53,6 +53,8 @@ struct Desktop {
 
 #[derive(Clone, Default)]
 pub struct Snapshot {
+    pub links: nekodrop_core::linked_devices::Book,
+    pub raw_peers: Vec<Value>,
     pub apps: crate::apps::Registry,
     pub race: Value,
     pub mcp: mcp::Status,
@@ -181,6 +183,7 @@ impl Desktop {
     }
 }
 pub enum Action {
+    Links(nekodrop_core::linked_devices::Book),
     App(usize,u64,String,Value),
     Race(Value),
     Mcp(bool, bool),
@@ -816,6 +819,7 @@ async fn run(
     let module_file = d.core.paths().plugins.with_file_name("modules.json");
     let mut modules = load_enabled_modules(&module_file);
     let mut s = Snapshot {
+        links: nekodrop_core::linked_devices::Book::load(&settings.linked_devices).unwrap_or_default(),
         themes: Arc::new(d.themes()),
         system: crate::skin::system(),
         materials: crate::material::supported(),
@@ -1325,6 +1329,17 @@ async fn run(
                             .is_some_and(|l| l.is_connected() && l.try_send_command(v))
                         {
                             s.error = L::t("status.noService")
+                        }
+                    }
+                    Action::Links(mut book) => {
+                        if book.revision!=s.links.revision || !book.valid() ||
+                            nekodrop_core::linked_devices::Book::load(&settings.linked_devices).is_none() {
+                            s.error=L::t("link.changed");
+                        } else {
+                            match d.core.update_settings(&json!({"LinkedDevices":book.save()})) {
+                                Ok(())=>{book.revision+=1;s.links=book;}
+                                Err(e)=>s.error=e.to_string(),
+                            }
                         }
                     }
                     Action::Settings(patch) => match d.core.update_settings(&patch) {

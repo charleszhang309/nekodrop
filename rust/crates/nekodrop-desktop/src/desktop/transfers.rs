@@ -120,6 +120,8 @@ struct Incoming {
 #[derive(Default)]
 pub(super) struct Transfers {
     peers: Vec<PeerDevice>,
+    // (discovery generation, durable selector, presence). No receive-policy lookup.
+    links: HashMap<String, (String, String, String)>,
     // Pin the UI selection itself, not just the send-time address lookup.
     air_targets: HashMap<String, String>,
     plugin_labels: HashMap<String, String>,
@@ -143,6 +145,13 @@ pub(super) struct Transfers {
 fn field<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or_default()
 }
+fn link_identity(protocol:&str,id:&str,msg:&Value)->(String,String) {
+    if protocol=="localsend" && msg["pinnedTls"]==true && id.strip_prefix("ls:").is_some_and(|fp|fp.len()==64 && fp.bytes().all(|b|b.is_ascii_hexdigit())) {
+        return (id.to_ascii_lowercase(),"online".into())
+    }
+    (String::new(),"online".into())
+}
+
 fn family(protocol: &str) -> &str {
     match protocol {
         "mta" => "mta2",
@@ -338,6 +347,7 @@ impl Transfers {
             }
             let _ = core.protocol("protocol.stop", &json!({"protocol":p}));
             self.peers.retain(|d| worker(&d.protocol) != p);
+            self.links.retain(|id,_|self.peers.iter().any(|d|d.id==*id));
             if p == "mtav1" {
                 self.mtav1_radio_holds.clear();
             }
@@ -475,7 +485,9 @@ impl Transfers {
                     status = L::t("dev.mtaV1");
                 }
             }
+            let link=self.links.get(&p.id);
             json!({"id":p.id,"name":p.name,"model":p.model,"protocol":p.protocol,"address":p.address,
+                "generation":link.map(|v|&v.0),"stableKey":link.map(|v|&v.1),"presence":link.map(|v|&v.2),
                 "protocolLabel":self.plugin_labels.get(&p.protocol).cloned().unwrap_or_else(||DefaultTarget::protocol_label(&p.protocol)),"isMta":p.protocol=="mta2","unsupported":unsupported,
                 "deviceKind":kind,"artIconUrl":null,"status":status,"progress":pct,"busy":p.busy,
                 "stale":self.stale.contains_key(&p.id),"confirmCancel":send.is_some_and(|v|v.armed.is_some()),
@@ -640,7 +652,7 @@ impl Transfers {
         };
         match event {
             "peer" => {
-                self.stale.remove(id);
+                let fresh=self.stale.remove(id).is_some() || !self.peers.iter().any(|p|p.id==id && !p.for_ask);
                 if protocol == "airdrop" {
                     self.retire_old_address(msg["address"].as_str().unwrap_or_else(|| field(msg, "id")));
                 }
@@ -657,6 +669,14 @@ impl Transfers {
                 if worker(&p.protocol) != protocol {
                     return Ok(false);
                 }
+                let (stable,presence)=link_identity(protocol,id,msg);
+                let link=self.links.entry(id.into()).or_default();
+                if fresh || link.0.is_empty() || link.1 != stable ||
+                    (stable.is_empty() && (p.name!=field(msg,"name") || p.model!=field(msg,"model") || link.2!=presence)) {
+                    link.0=Uuid::new_v4().to_string();
+                }
+                link.1=stable;
+                link.2=presence;
                 p.name = field(msg, "name").into();
                 p.model = field(msg, "model").into();
                 p.unsupported = msg["unsupported"] == true;
@@ -964,7 +984,7 @@ impl Transfers {
                             forward
                         };
                         if !items.is_empty() {
-                            match self.send_with_origin(core, items, vec![target], Some(&item.peer)) {
+                            match self.send_with_origin(core, items, vec![target], Some(&item.peer), false) {
                                 Ok(()) => relayed = true,
                                 Err(e) => { relay_missing = true; eprintln!("relay: {e}"); }
                             }
@@ -1113,7 +1133,7 @@ impl Transfers {
         files: Vec<String>,
         devices: Vec<String>,
     ) -> Result<(), String> {
-        self.send_with_origin(core, files, devices, None)
+        self.send_with_origin(core, files, devices, None, false)
     }
     fn send_with_origin(
         &mut self,
@@ -1121,6 +1141,7 @@ impl Transfers {
         files: Vec<String>,
         devices: Vec<String>,
         relay_from: Option<&str>,
+        pinned: bool,
     ) -> Result<(), String> {
         if files.is_empty() {
             return Err("empty payload".into());
@@ -1150,9 +1171,10 @@ impl Transfers {
             };
             let id = Uuid::new_v4().to_string();
             let payload = if urls { "urls" } else { "files" };
+            let selector=if pinned && p.protocol=="localsend"{format!("pinned:{}",p.id)}else{p.id.clone()};
             match core.protocol(
                 "transfer.send",
-                &json!({"protocol":worker(&p.protocol),"id":id,"peer":p.id,(payload):files}),
+                &json!({"protocol":worker(&p.protocol),"id":id,"peer":selector,(payload):files}),
             ) {
                 Ok(_) => {
                     p.busy = true;
@@ -1196,8 +1218,17 @@ impl Transfers {
                 } else {
                     serde_json::from_value(a["files"].clone()).map_err(err)?
                 };
-                let devices = serde_json::from_value(a["deviceIds"].clone()).map_err(err)?;
-                self.send(core, files, devices)?;
+                let devices:Vec<String> = serde_json::from_value(a["deviceIds"].clone()).map_err(err)?;
+                if let Some(guard)=a.get("linkGuard") {
+                    let [id]=devices.as_slice() else{return Err(L::t("link.changed"))};
+                    let current=self.devices(&core.settings().map_err(err)?);
+                    let p=current.iter().find(|p|p["id"]==*id && p["generation"]==guard["generation"]
+                        && p["protocol"]==guard["protocol"] && nekodrop_core::linked_devices::available(p))
+                        .ok_or_else(||L::t("link.changed"))?;
+                    self.send_with_origin(core,files,devices,None,!field(p,"stableKey").is_empty())?;
+                }else{
+                    self.send(core, files, devices)?;
+                }
             }
             "arm_or_cancel_transfer" => {
                 if let Some((id, send)) = self.outgoing.iter_mut().find(|(_, s)| s.device == device)

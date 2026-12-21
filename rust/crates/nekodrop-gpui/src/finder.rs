@@ -280,7 +280,9 @@ impl Render for Finder {
         let body_h = (height - HEAD - 1.).max(0.);
         let grid = self.ui.update(cx, |ui, ui_cx| {
             ui.mode = 2;
-            ui.nearby(at(0., 0., width, body_h), width, body_h, 0., w, ui_cx)
+            let grid=ui.nearby(at(0., 0., width, body_h), width, body_h, 0., w, ui_cx);
+            let grid=ui.peer_options(grid,width,body_h,ui_cx);
+            ui.links_overlay(grid,width,body_h,ui_cx)
         });
         root.child(
             at(0., HEAD + 1., width, body_h)

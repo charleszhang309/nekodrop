@@ -750,6 +750,10 @@ impl Ui {
     // Ctrl+V stages the clipboard like 粘贴.
     fn radar_keys(&mut self, e: &KeyDownEvent, win: &mut Window, cx: &mut Context<Self>) {
         let key = e.keystroke.key.as_str();
+        if self.links_ui.open(){
+            if key=="escape"{self.links_ui.close();cx.stop_propagation();cx.notify()}
+            return;
+        }
         if key == "v" && e.keystroke.modifiers.control {
             self.paste()
         } else if key == "escape" {
