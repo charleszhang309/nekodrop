@@ -149,7 +149,27 @@ fn link_identity(protocol:&str,id:&str,msg:&Value)->(String,String) {
     if protocol=="localsend" && msg["pinnedTls"]==true && id.strip_prefix("ls:").is_some_and(|fp|fp.len()==64 && fp.bytes().all(|b|b.is_ascii_hexdigit())) {
         return (id.to_ascii_lowercase(),"online".into())
     }
+    if protocol.starts_with("plugin:") {
+        let presence=match field(msg,"presence") {
+            "online"=>"online","offline"=>"offline",_=>"unknown"
+        };
+        let scope=field(msg,"stableScope");
+        let stable=if scope.len()==64 && scope.bytes().all(|b|b.is_ascii_hexdigit()) && id.starts_with(&format!("{protocol}:")){
+            format!("{scope}:{id}")
+        }else{String::new()};
+        return (stable,presence.into())
+    }
     (String::new(),"online".into())
+}
+
+#[test]
+fn linked_plugin_scope_and_presence(){
+    let id="plugin:sample:node";
+    let identity=|scope:&str|link_identity("plugin:sample",id,&json!({"stableScope":scope,"presence":"offline"}));
+    assert_eq!(identity("bad"),(String::new(),"offline".into()));
+    assert_ne!(identity(&"a".repeat(64)),identity(&"b".repeat(64)));
+    assert_eq!(link_identity("plugin:sample",id,&json!({})),(String::new(),"unknown".into()));
+    assert_eq!(link_identity("airdrop",id,&json!({"stableScope":"a".repeat(64)})).0,"");
 }
 
 fn family(protocol: &str) -> &str {
