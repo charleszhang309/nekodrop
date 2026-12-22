@@ -1,0 +1,16 @@
+name: Peer metadata checks
+on:
+  push:
+    branches: [codex/plugin-peer-metadata-ci]
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - working-directory: rust
+        run: cargo test --locked -p nekodrop-core -p nekodrop-plugin-sdk --lib -- peer_metadata_is_optional emitters_produce_expected_protocol_messages npp_user_v3_isolation_sanitization_and_dynamic_network
