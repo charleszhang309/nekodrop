@@ -400,7 +400,18 @@ mod tests {
             let mut bytes: Vec<_> = format!("\u{feff}{prefix}https://example.org/")
                 .encode_utf16().flat_map(u16::to_le_bytes).collect();
             bytes.push(b'x');
-            fs::write(&path, bytes).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            assert_eq!(TransferHistory::try_read_url_file(&path), "");
+
+            // Valid UTF-16 at the byte limit and one full code unit over it.
+            bytes.pop();
+            while bytes.len() < limit {
+                bytes.extend_from_slice(&[b' ', 0]);
+            }
+            fs::write(&path, &bytes).unwrap();
+            assert_eq!(TransferHistory::try_read_url_file(&path), "https://example.org/");
+            bytes.extend_from_slice(&[b' ', 0]);
+            fs::write(&path, &bytes).unwrap();
             assert_eq!(TransferHistory::try_read_url_file(&path), "");
             let mut text = format!("{prefix}https://example.org/");
             text.push_str(&"x".repeat(limit + 1 - text.len()));
