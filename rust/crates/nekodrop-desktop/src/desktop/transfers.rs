@@ -60,6 +60,11 @@ impl Meter {
             *self = Self::default();
         }
         self.expire(now);
+        // Zero can seed a new transfer. After a stall only forward progress
+        // may seed the next sample, even if a timer already expired the rate.
+        if self.previous.is_none() && bytes == self.done && bytes != 0 {
+            return;
+        }
         if bytes > self.done {
             self.last_progress = Some(now);
         }
@@ -1815,8 +1820,7 @@ mod transfer_parity {
         }
     }
 
-    #[test]
-    fn stalled_rate_expires_once_and_resumes_without_old_samples() {
+    fn check_stalled_rate(expire_by_timer: bool) {
         use std::time::Duration;
         let mut meter = Meter::default();
         let t = Instant::now();
@@ -1824,13 +1828,32 @@ mod transfer_parity {
         meter.update(4096, t + Duration::from_millis(500));
         meter.update(4096, t + Duration::from_secs(2));
         assert!(!meter.expire(t + Duration::from_millis(2499)));
-        assert!(meter.expire(t + Duration::from_millis(2500)));
+        let deadline = t + Duration::from_millis(2500);
+        if expire_by_timer {
+            assert!(meter.expire(deadline));
+        } else {
+            meter.update(4096, deadline);
+        }
+        assert!(meter.previous.is_none());
+        meter.update(4096, t + Duration::from_secs(3));
+        assert!(meter.previous.is_none());
         assert_eq!(meter.done, 4096);
         assert_eq!(meter.label("42%".into(), true), "42%");
         assert!(!meter.expire(t + Duration::from_secs(3)));
         meter.update(8192, t + Duration::from_secs(4));
+        assert!(meter.rate.is_none());
         meter.update(9216, t + Duration::from_millis(4500));
         assert_eq!(meter.label("50%".into(), true), "50% · 2.0 KB/s");
+    }
+
+    #[test]
+    fn stalled_rate_expires_once_and_resumes_without_old_samples() {
+        check_stalled_rate(true);
+    }
+
+    #[test]
+    fn duplicate_progress_expires_rate_without_reseeding_it() {
+        check_stalled_rate(false);
     }
 
     #[test]
