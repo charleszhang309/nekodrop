@@ -1,0 +1,23 @@
+name: Desktop transfer tests
+on:
+  push:
+    branches: [ci/desktop-transfer-meter-history]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - working-directory: ui
+        run: npm ci --no-audit --no-fund && npm run build
+      - run: cargo test --manifest-path rust/Cargo.toml --locked -p nekodrop-desktop
