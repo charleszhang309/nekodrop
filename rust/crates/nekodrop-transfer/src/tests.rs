@@ -113,6 +113,39 @@ async fn drop_uncommitted() {
     assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0);
 }
 #[test]
+fn long_shortcut_preserves_url_and_collision_suffix() {
+    let d = temp();
+    let path = "a".repeat(239);
+    let first = format!("https://example.org/{path}?id=1");
+    let second = format!("https://example.org/{path}?id=2");
+    let a = store_link(&first, d.path()).unwrap();
+    let b = store_link(&second, d.path()).unwrap();
+    assert!(a.starts_with("example.org-") && a.ends_with(".url"));
+    assert_eq!(b, numbered(&a, 1));
+    assert!(numbered(&a, MAX_NAME_ATTEMPTS - 1).encode_utf16().count() <= MAX_NAME_UNITS);
+    for (name, url) in [(a, first), (b, second)] {
+        assert_eq!(
+            fs::read_to_string(d.path().join(name)).unwrap(),
+            format!("[InternetShortcut]\r\nURL={url}\r\n")
+        );
+    }
+}
+
+#[test]
+fn long_shortcut_keeps_host_and_whole_unicode_characters() {
+    let d = temp();
+    let url = format!("https://example.org/x{}#part", "📷".repeat(160));
+    let name = store_link(&url, d.path()).unwrap();
+    let stem = name.strip_suffix(".url").unwrap().strip_prefix("example.org-x").unwrap();
+    assert!(!stem.is_empty() && stem.chars().all(|c| c == '📷'));
+    assert!(name.encode_utf16().count() <= MAX_NAME_UNITS);
+    assert_eq!(
+        fs::read_to_string(d.path().join(name)).unwrap(),
+        format!("[InternetShortcut]\r\nURL={url}\r\n")
+    );
+}
+
+#[test]
 fn links_and_airdrop_numbering() {
     let d = temp();
     assert!(link_breaking("https://e/\r\nIconFile=foo"));
