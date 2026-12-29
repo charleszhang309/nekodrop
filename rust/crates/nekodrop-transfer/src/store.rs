@@ -49,8 +49,14 @@ pub fn occupied_stems(dest: &Path) -> io::Result<std::collections::HashSet<Strin
 }
 
 pub fn first_free(taken: &std::collections::HashSet<String>, stem: &str) -> io::Result<u32> {
-    (0..MAX_NAME_ATTEMPTS)
-        .find(|&n| !taken.contains(&casefold(&numbered(stem, n))))
+    // The caller already removed the extension. Splitting again would check
+    // trip-1.01 while numbered("trip.01.MOV", 1) writes trip.01-1.MOV.
+    let key = casefold(stem);
+    if !taken.contains(&key) {
+        return Ok(0);
+    }
+    (1..MAX_NAME_ATTEMPTS)
+        .find(|n| !taken.contains(&format!("{key}-{n}")))
         .ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, stem.to_string()))
 }
 
