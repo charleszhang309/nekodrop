@@ -783,6 +783,15 @@ fn wake_again_unanswered(inner: &Arc<Mutex<Inner>>) {
     }
 }
 
+fn needs_reverse_query(
+    located: &HashMap<String, (Ipv6Addr, u16, Instant)>,
+    sender: &Ipv6Addr,
+) -> bool {
+    // Another receiver (for example an always-on Mac) says nothing about
+    // whether mDNS has already located this sender's AirDrop service.
+    !located.contains_key(&sender.to_string())
+}
+
 async fn run_looking(
     scope: u32,
     mut stop_rx: watch::Receiver<bool>,
@@ -907,7 +916,7 @@ async fn run_looking(
         // silent. Ask for its service, not its ephemeral TCP source port.
         // Only normal mDNS records and /Discover may populate the radar.
         if let Ok((peer, at)) = reverse_hints.try_recv() {
-            if located.is_empty() && !uploading && !incoming.busy() && !browser.link_faulted()
+            if needs_reverse_query(&located, peer.ip()) && !uploading && !incoming.busy() && !browser.link_faulted()
                 && at.elapsed() < Duration::from_secs(2)
                 && last_direct.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
             {
@@ -1627,6 +1636,19 @@ async fn finish_send(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reverse_query_is_specific_to_the_recent_sender() {
+        let mac: Ipv6Addr = "fe80::1".parse().unwrap();
+        let phone: Ipv6Addr = "fe80::2".parse().unwrap();
+        let mut located = HashMap::new();
+        assert!(needs_reverse_query(&located, &phone));
+        located.insert(mac.to_string(), (mac, 8771, Instant::now()));
+        assert!(!needs_reverse_query(&located, &mac));
+        assert!(needs_reverse_query(&located, &phone));
+        located.insert(phone.to_string(), (phone, 8772, Instant::now()));
+        assert!(!needs_reverse_query(&located, &phone));
+    }
 
     #[test]
     fn discovery_only_backs_off_for_recent_payload_not_offer_or_post_send_hold() {
