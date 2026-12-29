@@ -166,8 +166,21 @@ impl TransferHistory {
             .and_then(|e| e.to_str())
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_default();
+        let read_text = |limit: u64| -> Option<String> {
+            use std::io::Read;
+            if meta.len() > limit {
+                return None;
+            }
+            // Keep the read bounded even if the file grows after metadata().
+            let mut bytes = Vec::new();
+            fs::File::open(path).ok()?.take(limit + 1).read_to_end(&mut bytes).ok()?;
+            if bytes.len() as u64 > limit {
+                return None;
+            }
+            crate::media_and_folders::decode_text_with_bom(&bytes)
+        };
         if ext == "url" {
-            let Ok(text) = fs::read_to_string(path) else {
+            let Some(text) = read_text(256 * 1024) else {
                 return String::new();
             };
             for line in text.lines() {
@@ -196,8 +209,8 @@ impl TransferHistory {
                     }
                 }
             }
-        } else if ext == "txt" && meta.len() <= 4096 {
-            let Ok(text) = fs::read_to_string(path) else {
+        } else if ext == "txt" {
+            let Some(text) = read_text(4096) else {
                 return String::new();
             };
             let url = text.trim_start_matches('\u{feff}').trim();
