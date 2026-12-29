@@ -1,0 +1,32 @@
+name: Received link regression
+on:
+  push:
+    branches: [ci/unicode-received-links]
+permissions:
+  contents: read
+jobs:
+  links:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Reproduce with tests on the original reader
+        shell: pwsh
+        run: |
+          git restore --source=6d7f320 -- rust/crates/nekodrop-core/src/history.rs rust/crates/nekodrop-core/src/media_and_folders.rs
+          if ($LASTEXITCODE) {exit 1}
+          $out = cargo test --manifest-path rust/Cargo.toml --locked -p nekodrop-core received_unicode_links 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { "$_".Substring(0,[math]::Min(180,"$_".Length)) } | Select-Object -Last 30
+          git restore -- rust/crates/nekodrop-core/src/history.rs rust/crates/nekodrop-core/src/media_and_folders.rs
+          if ($code -eq 0 -or !($out -match 'received_unicode_links_match_utf8 ... FAILED')) {throw 'Did not reproduce'}
+          exit 0
+      - name: Test patched core
+        if: always()
+        run: git diff --exit-code && cargo test --locked --manifest-path rust/Cargo.toml -p nekodrop-core
