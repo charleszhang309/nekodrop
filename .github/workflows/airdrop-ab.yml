@@ -1,0 +1,27 @@
+name: AirDrop AB worker 3.8.4
+on:
+  push:
+    branches: [experiment/airdrop-ab-384]
+permissions:
+  contents: read
+jobs:
+  worker:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and check standalone AirDrop worker
+        run: |
+          cargo build --release --locked --manifest-path rust/Cargo.toml -p nekodrop-airdrop --bin nekodrop-airdrop
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rust/target/release/nekodrop-airdrop.exe --selftest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash rust/target/release/nekodrop-airdrop.exe | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nekodrop-airdrop-ab-384
+          path: rust/target/release/nekodrop-airdrop.exe
+          if-no-files-found: error
+          retention-days: 3

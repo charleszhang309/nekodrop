@@ -814,6 +814,13 @@ async fn run_looking(
         return;
     }
 
+    // Experimental build only. Latch the arm once per search, never mid-scan.
+    let arm = std::env::var_os("NEKODROP_AB_ARM_FILE")
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .filter(|s| s.trim() == "B")
+        .map_or("A", |_| "B");
+    let started = Instant::now();
+    log::info!("NDAB arm={arm} start");
     // WinRT startup can take several seconds. It must not serialize opening
     // the multicast sockets or processing peers that are already advertising.
     let mut starting = tokio::task::spawn_blocking(|| Arc::new(Beacon::acquire(true)));
@@ -916,10 +923,14 @@ async fn run_looking(
         // silent. Ask for its service, not its ephemeral TCP source port.
         // Only normal mDNS records and /Discover may populate the radar.
         if let Ok((peer, at)) = reverse_hints.try_recv() {
-            if needs_reverse_query(&located, peer.ip()) && !uploading && !incoming.busy() && !browser.link_faulted()
+            let missing = needs_reverse_query(&located, peer.ip());
+            let eligible = !uploading && !incoming.busy() && !browser.link_faulted()
                 && at.elapsed() < Duration::from_secs(2)
-                && last_direct.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
-            {
+                && last_direct.is_none_or(|t| t.elapsed() >= Duration::from_secs(5));
+            let query = eligible && if arm == "B" { missing } else { located.is_empty() };
+            log::info!("NDAB arm={arm} ms={} hint located={} missing={missing} eligible={eligible} query={query}",
+                started.elapsed().as_millis(), located.len());
+            if query {
                 last_direct = Some(Instant::now());
                 browser.ask_recent_sender(peer).await;
             }
@@ -934,6 +945,7 @@ async fn run_looking(
             wake_again_unanswered(&inner);
         }
     }
+    log::info!("NDAB arm={arm} end ms={}", started.elapsed().as_millis());
     release_search_beacon(&inner).await;
 }
 
