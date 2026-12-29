@@ -1,0 +1,33 @@
+name: Long AirDrop shortcuts
+on:
+  push:
+    branches: [ci/long-airdrop-shortcuts]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Reproduce failed shortcut writes on the original implementation
+        shell: pwsh
+        run: |
+          $files = @('rust/crates/nekodrop-transfer/src/names.rs','rust/crates/nekodrop-transfer/src/store.rs')
+          git restore --source=8e5bcd0 -- $files
+          if ($LASTEXITCODE) {exit 1}
+          $out = cargo test --manifest-path rust/Cargo.toml --locked -p nekodrop-transfer long_shortcut 2>&1
+          $code = $LASTEXITCODE
+          $out | Select-Object -Last 35
+          git restore -- $files
+          if ($code -eq 0 -or !($out -match 'long_shortcut_preserves.* FAILED') -or !($out -match 'long_shortcut_keeps.* FAILED')) {throw 'Expected both tests to reproduce'}
+          exit 0
+      - name: Test transfer and AirDrop crates
+        if: always()
+        run: git diff --exit-code && cargo test --locked --manifest-path rust/Cargo.toml --no-fail-fast -p nekodrop-transfer -p nekodrop-airdrop
