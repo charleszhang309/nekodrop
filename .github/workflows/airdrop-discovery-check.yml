@@ -1,0 +1,32 @@
+name: AirDrop discovery regression
+on:
+  push:
+    branches: [ci/airdrop-mixed-peer-discovery]
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify regression with original empty-list predicate
+        shell: pwsh
+        run: |
+          $path = 'rust/crates/nekodrop-airdrop/src/looking.rs'
+          $src = Get-Content $path -Raw
+          $src.Replace('!located.contains_key(&sender.to_string())', 'located.is_empty()') | Set-Content $path
+          $output = cargo test --manifest-path rust/Cargo.toml --locked -p nekodrop-airdrop reverse_query_is_specific_to_the_recent_sender 2>&1
+          $code = $LASTEXITCODE
+          $output | Select-Object -Last 30
+          git restore -- $path
+          if ($code -eq 0 -or !($output -match 'assertion failed: needs_reverse_query')) { throw 'Expected the original predicate to fail the mixed-peer case' }
+          exit 0
+      - name: Test AirDrop with per-sender predicate
+        if: always()
+        run: git diff --exit-code && cargo test --manifest-path rust/Cargo.toml --locked -p nekodrop-airdrop
