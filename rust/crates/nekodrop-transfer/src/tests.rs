@@ -123,6 +123,17 @@ fn links_and_airdrop_numbering() {
         open_new(d.path(), &name).unwrap().0,
         "example.org-path-1.url"
     );
+    assert_eq!(free_number(d.path(), "example.org-path").unwrap(), 2);
+}
+
+#[test]
+fn dotted_stem_numbering_only_checks_the_final_suffix() {
+    let d = temp();
+    fs::write(d.path().join("Trip.01.jpg"), b"still").unwrap();
+    fs::write(d.path().join("trip-1.01.mov"), b"unrelated").unwrap();
+    assert_eq!(free_number(d.path(), "trip.01").unwrap(), 1);
+    fs::write(d.path().join("TRIP.01-1.MOV"), b"clip").unwrap();
+    assert_eq!(free_number(d.path(), "trip.01").unwrap(), 2);
 }
 #[test]
 fn timestamps_roundtrip() {
