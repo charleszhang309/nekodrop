@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Creating received files without clobbering anything, and marking them as
 //! coming from the Internet zone.
-use super::names::{casefold, numbered, safe_name, split_ext, MAX_NAME_ATTEMPTS};
+use super::names::{casefold, numbered, shortcut_name, split_ext, MAX_NAME_ATTEMPTS};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
@@ -78,7 +78,7 @@ pub fn store_link(url: &str, dest: &Path) -> io::Result<String> {
         .into_iter()
         .filter(|p| !p.is_empty())
         .collect();
-    let wanted = safe_name(&stem.join("-"), "link") + ".url";
+    let wanted = shortcut_name(&stem.join("-"));
     let (name, mut f) = open_new(dest, &wanted)?;
     f.write_all(format!("[InternetShortcut]\r\nURL={url}\r\n").as_bytes())?;
     drop(f);
