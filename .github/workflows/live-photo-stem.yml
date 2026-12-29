@@ -1,0 +1,33 @@
+name: Live Photo collision regression
+on:
+  push:
+    branches: [ci/live-photo-dotted-stem]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Reproduce original collision in AirDrop archive extraction
+        shell: pwsh
+        run: |
+          $file='rust/crates/nekodrop-transfer/src/store.rs'
+          git restore --source=da4f807 -- $file
+          if ($LASTEXITCODE) {exit 1}
+          $out = cargo test --manifest-path rust/Cargo.toml --locked --no-fail-fast -p nekodrop-transfer -p nekodrop-airdrop dotted_stem 2>&1
+          $code = $LASTEXITCODE
+          $out | Select-Object -Last 58
+          git restore -- $file
+          if ($code -eq 0 -or !($out -match 'live_photo_with_dotted_stem.* FAILED') -or !($out -match 'dotted_stem_numbering.* FAILED')) {throw 'Expected both tests to reproduce'}
+          exit 0
+      - name: Run transfer and AirDrop tests on patched code
+        if: always()
+        run: git diff --exit-code && cargo test --locked --manifest-path rust/Cargo.toml --no-fail-fast -p nekodrop-transfer -p nekodrop-airdrop
