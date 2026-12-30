@@ -146,32 +146,6 @@ fn long_shortcut_keeps_host_and_whole_unicode_characters() {
 }
 
 #[test]
-fn oversized_extension_does_not_break_first_save() {
-    let d = temp();
-    fs::write(d.path().join("file"), b"existing").unwrap();
-    let raw = format!("archive/report.exe.{}", "x".repeat(MAX_NAME_UNITS));
-    let name = safe_name(&raw, "file");
-    let (saved, mut file) = open_new(d.path(), &name).unwrap();
-    file.write_all(b"received").unwrap();
-    drop(file);
-    assert_eq!(saved, "file-1");
-    assert_eq!(fs::read(d.path().join(saved)).unwrap(), b"received");
-    assert_eq!(fs::read(d.path().join("file")).unwrap(), b"existing");
-}
-
-#[test]
-fn oversized_extension_requires_a_usable_stem() {
-    let ext = "a".repeat(MAX_NAME_UNITS - 2);
-    assert_eq!(safe_name(&format!("xy.{ext}"), "file"), format!("x.{ext}"));
-    assert_eq!(safe_name(&format!("📷.{ext}"), "file"), "file");
-    assert_eq!(safe_name(&format!("x.{ext}b"), "icon"), "icon");
-    let ext = "b".repeat(MAX_NAME_UNITS - 4);
-    assert_eq!(safe_name(&format!("CONx.{ext}"), "file"), "file");
-    assert_eq!(safe_name(&format!("x👍🏽.{ext}"), "file"), format!("x.{ext}"));
-    assert_eq!(safe_name("photo.2026.jpg", "file"), "photo.2026.jpg");
-}
-
-#[test]
 fn links_and_airdrop_numbering() {
     let d = temp();
     assert!(link_breaking("https://e/\r\nIconFile=foo"));
@@ -212,4 +186,30 @@ fn timestamps_roundtrip() {
     ] {
         assert!(FileTimestamps::parse_iso_utc(invalid).is_none())
     }
+}
+
+#[test]
+fn oversized_extension_does_not_break_first_save() {
+    let d = temp();
+    fs::write(d.path().join("file"), b"existing").unwrap();
+    let raw = format!("archive/report.exe.{}", "x".repeat(MAX_NAME_UNITS));
+    let name = safe_name(&raw, "file");
+    let (saved, mut file) = open_new(d.path(), &name).unwrap();
+    file.write_all(b"received").unwrap();
+    drop(file);
+    assert_eq!(saved, "file-1");
+    assert_eq!(fs::read(d.path().join(saved)).unwrap(), b"received");
+    assert_eq!(fs::read(d.path().join("file")).unwrap(), b"existing");
+}
+
+#[test]
+fn oversized_extension_requires_a_usable_stem() {
+    let ext = "a".repeat(MAX_NAME_UNITS - 2);
+    assert_eq!(safe_name(&format!("xy.{ext}"), "file"), format!("x.{ext}"));
+    assert_eq!(safe_name(&format!("📷.{ext}"), "file"), "file");
+    assert_eq!(safe_name(&format!("x.{ext}b"), "icon"), "icon");
+    let ext = "b".repeat(MAX_NAME_UNITS - 4);
+    assert_eq!(safe_name(&format!("CONx.{ext}"), "file"), "file");
+    assert_eq!(safe_name(&format!("x👍🏽.{ext}"), "file"), format!("x.{ext}"));
+    assert_eq!(safe_name("photo.2026.jpg", "file"), "photo.2026.jpg");
 }

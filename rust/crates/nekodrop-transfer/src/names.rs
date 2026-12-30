@@ -87,13 +87,13 @@ pub(crate) fn shortcut_name(label: &str) -> String {
 /// One non-hidden filesystem component from sender-controlled text.
 pub fn safe_name(name: &str, fallback: &str) -> String {
     let cleaned = clean_leaf(name);
+    let (stem, ext) = split_ext(&cleaned);
     if cleaned.is_empty() {
         return fallback.to_owned();
     }
     if utf16_len(&cleaned) <= MAX_NAME_UNITS {
         return cleaned;
     }
-    let (stem, ext) = split_ext(&cleaned);
     // Keep the extension intact. Dropping it could expose an earlier
     // extension (e.g. report.exe.<long suffix>) as the actual file type.
     let mut left = MAX_NAME_UNITS.saturating_sub(utf16_len(ext));
