@@ -3,6 +3,7 @@
 use regex::Regex;
 use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub const MAX_NAME_UNITS: usize = 255;
 pub const MAX_NAME_ATTEMPTS: u32 = 10_000;
@@ -44,11 +45,7 @@ fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
-fn clean_leaf(name: &str) -> String {
-    let replaced = name.replace('\\', "/");
-    let leaf = replaced.rsplit('/').next().unwrap_or("");
-    let leaf: String = leaf.nfc().collect();
-    let cleaned = unsafe_char().replace_all(&leaf, "");
+fn finish_leaf(cleaned: &str) -> String {
     // Windows drops trailing dots and spaces itself, which would let two
     // different names land on one file.
     let cleaned = cleaned
@@ -65,11 +62,29 @@ fn clean_leaf(name: &str) -> String {
 
 /// A host and URL path form one stem, even when they contain dots.
 pub(crate) fn shortcut_name(label: &str) -> String {
-    let mut stem = clean_leaf(label);
+    // A URL label is already a single component. Keep the host even when
+    // the last URL segment contains a Windows path separator.
+    let label: String = label.replace(['/', '\\'], "-").nfc().collect();
+    let mut stem = if label.contains('\u{200d}') {
+        let mut cleaned = String::with_capacity(label.len());
+        for cluster in label.graphemes(true) {
+            // Keep internal emoji joiners only within a single grapheme.
+            if cluster.contains('\u{200d}')
+                && cluster.split('\u{200d}').all(|s| !s.is_empty() && !has_unsafe_char(s))
+            {
+                cleaned.push_str(cluster);
+            } else {
+                cleaned.push_str(&unsafe_char().replace_all(cluster, ""));
+            }
+        }
+        finish_leaf(&cleaned)
+    } else {
+        finish_leaf(&unsafe_char().replace_all(&label, ""))
+    };
     let budget = MAX_NAME_UNITS - format!("-{}.url", MAX_NAME_ATTEMPTS - 1).len();
     let mut units = 0;
-    for (i, ch) in stem.char_indices() {
-        units += ch.len_utf16();
+    for (i, cluster) in stem.grapheme_indices(true) {
+        units += utf16_len(cluster);
         if units > budget {
             stem.truncate(i);
             break;
@@ -85,7 +100,9 @@ pub(crate) fn shortcut_name(label: &str) -> String {
 
 /// One non-hidden filesystem component from sender-controlled text.
 pub fn safe_name(name: &str, fallback: &str) -> String {
-    let cleaned = clean_leaf(name);
+    let leaf = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let leaf: String = leaf.nfc().collect();
+    let cleaned = finish_leaf(&unsafe_char().replace_all(&leaf, ""));
     let (stem, ext) = split_ext(&cleaned);
     let mut stem = stem.to_string();
     while utf16_len(&stem) + utf16_len(ext) > MAX_NAME_UNITS && !stem.is_empty() {

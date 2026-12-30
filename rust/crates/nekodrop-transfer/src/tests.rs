@@ -127,6 +127,8 @@ fn shortcut_label_does_not_treat_backslashes_as_paths() {
     assert_eq!(safe_name(r"album\photo.jpg", "file"), "photo.jpg");
     assert_eq!(shortcut_name(r"CON\photo"), "CON-photo.url");
     assert_eq!(shortcut_name("CON"), "_CON.url");
+    assert_eq!(shortcut_name("a\u{200d}b"), "ab.url");
+    assert_eq!(safe_name("a\u{200d}b.txt", "file"), "ab.txt");
     assert_eq!(shortcut_name("example.org-\u{202e}photo"), "example.org-photo.url");
 }
 
