@@ -114,11 +114,19 @@ pub fn numbered(name: &str, number: u32) -> String {
     // If the extension alone would consume the budget, number the entire
     // component instead of losing the stem or inventing a shorter extension.
     let ext_units = utf16_len(ext);
-    let (stem, ext, mut left) = if ext_units >= budget {
+    let (stem, ext, left) = if ext_units >= budget {
         (name, "", budget)
     } else {
         (stem, ext, budget - ext_units)
     };
+    format!("{}{suffix}{ext}", fit_stem(stem, left))
+}
+
+/// Longest whole-grapheme prefix within a Windows UTF-16 component budget.
+pub fn fit_stem(stem: &str, mut left: usize) -> &str {
+    if stem.len() <= left || utf16_len(stem) <= left {
+        return stem;
+    }
     let mut end = 0;
     for cluster in stem.graphemes(true) {
         let Some(rest) = left.checked_sub(utf16_len(cluster)) else {
@@ -127,7 +135,7 @@ pub fn numbered(name: &str, number: u32) -> String {
         left = rest;
         end += cluster.len();
     }
-    format!("{}{suffix}{ext}", &stem[..end])
+    &stem[..end]
 }
 
 /// Unicode case folding close enough for comparing stored names.
