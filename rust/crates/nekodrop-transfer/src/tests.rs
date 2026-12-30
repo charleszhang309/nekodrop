@@ -146,6 +146,38 @@ fn long_shortcut_keeps_host_and_whole_unicode_characters() {
 }
 
 #[test]
+fn long_file_collision_preserves_existing_files() {
+    let d = temp();
+    let name = format!("{}.jpg", "a".repeat(MAX_NAME_UNITS - 4));
+    let (first, mut file) = open_new(d.path(), &name).unwrap();
+    assert_eq!(first, name);
+    file.write_all(b"original").unwrap();
+    drop(file);
+    for n in [1, 2] {
+        let (next, mut file) = open_new(d.path(), &name).unwrap();
+        assert_eq!(next, format!("{}-{n}.jpg", "a".repeat(MAX_NAME_UNITS - 6)));
+        file.write_all(&[n]).unwrap();
+        drop(file);
+        assert_eq!(fs::read(d.path().join(next)).unwrap(), [n]);
+    }
+    assert_eq!(fs::read(d.path().join(first)).unwrap(), b"original");
+}
+
+#[test]
+fn long_file_collision_keeps_whole_graphemes() {
+    let max = MAX_NAME_ATTEMPTS - 1;
+    let prefix = "a".repeat(MAX_NAME_UNITS - format!("-{max}.jpg").len() - 1);
+    let name = format!("{prefix}👍🏽.jpg");
+    assert_eq!(numbered(&name, max), format!("{prefix}-{max}.jpg"));
+    assert_eq!(numbered(&name, 0), name);
+    assert_eq!(numbered("trip.01.jpg", 1), "trip.01-1.jpg");
+    let ext = "z".repeat(MAX_NAME_UNITS - 2);
+    let long_ext = numbered(&format!("a.{ext}"), 1);
+    assert!(long_ext.encode_utf16().count() <= MAX_NAME_UNITS);
+    assert!(long_ext.starts_with("a.") && long_ext.ends_with("-1"));
+}
+
+#[test]
 fn links_and_airdrop_numbering() {
     let d = temp();
     assert!(link_breaking("https://e/\r\nIconFile=foo"));
