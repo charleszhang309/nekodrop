@@ -113,6 +113,38 @@ async fn drop_uncommitted() {
     assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0);
 }
 #[test]
+fn shortcut_label_does_not_treat_backslashes_as_paths() {
+    let d = temp();
+    for host in ["example.org", "example.net"] {
+        let url = format!(r"https://{host}/album\photo?id=42");
+        let name = store_link(&url, d.path()).unwrap();
+        assert_eq!(name, format!("{host}-album-photo.url"));
+        assert_eq!(
+            fs::read_to_string(d.path().join(name)).unwrap(),
+            format!("[InternetShortcut]\r\nURL={url}\r\n")
+        );
+    }
+    assert_eq!(safe_name(r"album\photo.jpg", "file"), "photo.jpg");
+    assert_eq!(shortcut_name(r"CON\photo"), "CON-photo.url");
+    assert_eq!(shortcut_name("CON"), "_CON.url");
+    assert_eq!(shortcut_name("example.org-\u{202e}photo"), "example.org-photo.url");
+}
+
+#[test]
+fn shortcut_label_keeps_whole_graphemes_at_utf16_boundary() {
+    let max = MAX_NAME_ATTEMPTS - 1;
+    let budget = MAX_NAME_UNITS - format!("-{max}.url").len();
+    for cluster in ["🇨🇳", "👍🏽", "👩‍💻", "👨‍👩‍👧‍👦", "❤️", "1️⃣", "x\u{301}"] {
+        let prefix = "a".repeat(budget - cluster.encode_utf16().count());
+        let exact = shortcut_name(&format!("{prefix}{cluster}z"));
+        assert_eq!(exact, format!("{prefix}{cluster}.url"));
+        assert_eq!(numbered(&exact, max).encode_utf16().count(), MAX_NAME_UNITS);
+        let over = shortcut_name(&format!("{prefix}a{cluster}z"));
+        assert_eq!(over, format!("{prefix}a.url"));
+    }
+}
+
+#[test]
 fn long_shortcut_preserves_url_and_collision_suffix() {
     let d = temp();
     let path = "a".repeat(239);
