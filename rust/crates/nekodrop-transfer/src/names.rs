@@ -60,12 +60,11 @@ fn finish_leaf(cleaned: &str) -> String {
     }
 }
 
-/// A host and URL path form one stem, even when they contain dots.
-pub(crate) fn shortcut_name(label: &str) -> String {
+fn clean_shortcut_prefix(label: &str) -> String {
     // A URL label is already a single component. Keep the host even when
     // the last URL segment contains a Windows path separator.
     let label: String = label.replace(['/', '\\'], "-").nfc().collect();
-    let mut stem = if label.contains('\u{200d}') {
+    if label.contains('\u{200d}') {
         let mut cleaned = String::with_capacity(label.len());
         for cluster in label.graphemes(true) {
             // Keep internal emoji joiners only within a single grapheme.
@@ -80,8 +79,28 @@ pub(crate) fn shortcut_name(label: &str) -> String {
         finish_leaf(&cleaned)
     } else {
         finish_leaf(&unsafe_char().replace_all(&label, ""))
-    };
+    }
+}
+
+/// A host and URL path form one stem, even when they contain dots.
+pub(crate) fn shortcut_name(label: &str) -> String {
     let budget = MAX_NAME_UNITS - format!("-{}.url", MAX_NAME_ATTEMPTS - 1).len();
+    // Include one extra grapheme to detect overflow. If filtering or NFC
+    // shortens the prefix, grow it geometrically until the boundary is known.
+    let mut count = budget + 1;
+    let mut stem = loop {
+        if label.len() <= count {
+            break clean_shortcut_prefix(label);
+        }
+        let Some((end, _)) = label.grapheme_indices(true).nth(count) else {
+            break clean_shortcut_prefix(label);
+        };
+        let prefix = clean_shortcut_prefix(&label[..end]);
+        if utf16_len(&prefix) > budget {
+            break prefix;
+        }
+        count = count.saturating_mul(2);
+    };
     let mut units = 0;
     for (i, cluster) in stem.grapheme_indices(true) {
         units += utf16_len(cluster);

@@ -147,6 +147,19 @@ fn shortcut_label_keeps_whole_graphemes_at_utf16_boundary() {
 }
 
 #[test]
+fn shortcut_prefix_expands_past_filtered_text() {
+    let budget = MAX_NAME_UNITS - format!("-{}.url", MAX_NAME_ATTEMPTS - 1).len();
+    let noise = "\u{202e}*".repeat(budget);
+    let prefix = "a".repeat(budget - 5);
+    let tail = "👩‍💻".repeat(4096);
+    assert_eq!(shortcut_name(&format!("{prefix}{noise}{tail}")), format!("{prefix}👩‍💻.url"));
+    assert_eq!(shortcut_name(&format!("{noise}CON.txt")), "_CON.txt.url");
+    let dots = ".".repeat(budget * 2);
+    assert_eq!(shortcut_name(&format!("{dots}e\u{301}")), "é.url");
+    assert_eq!(shortcut_name(&format!("host{dots}end")), "host.url");
+}
+
+#[test]
 fn long_shortcut_preserves_url_and_collision_suffix() {
     let d = temp();
     let path = "a".repeat(239);
