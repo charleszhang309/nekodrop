@@ -167,6 +167,7 @@ fn oversized_extension_requires_a_usable_stem() {
     assert_eq!(safe_name(&format!("x.{ext}b"), "icon"), "icon");
     let ext = "b".repeat(MAX_NAME_UNITS - 4);
     assert_eq!(safe_name(&format!("CONx.{ext}"), "file"), "file");
+    assert_eq!(safe_name(&format!("x👍🏽.{ext}"), "file"), format!("x.{ext}"));
     assert_eq!(safe_name("photo.2026.jpg", "file"), "photo.2026.jpg");
 }
 

@@ -3,6 +3,7 @@
 use regex::Regex;
 use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub const MAX_NAME_UNITS: usize = 255;
 pub const MAX_NAME_ATTEMPTS: u32 = 10_000;
@@ -86,17 +87,30 @@ pub(crate) fn shortcut_name(label: &str) -> String {
 /// One non-hidden filesystem component from sender-controlled text.
 pub fn safe_name(name: &str, fallback: &str) -> String {
     let cleaned = clean_leaf(name);
+    if cleaned.is_empty() {
+        return fallback.to_owned();
+    }
+    if utf16_len(&cleaned) <= MAX_NAME_UNITS {
+        return cleaned;
+    }
     let (stem, ext) = split_ext(&cleaned);
-    let mut stem = stem.to_string();
-    while utf16_len(&stem) + utf16_len(ext) > MAX_NAME_UNITS && !stem.is_empty() {
-        stem.pop();
+    // Keep the extension intact. Dropping it could expose an earlier
+    // extension (e.g. report.exe.<long suffix>) as the actual file type.
+    let mut left = MAX_NAME_UNITS.saturating_sub(utf16_len(ext));
+    let mut end = 0;
+    for cluster in stem.graphemes(true) {
+        let Some(rest) = left.checked_sub(utf16_len(cluster)) else {
+            break;
+        };
+        end += cluster.len();
+        left = rest;
     }
-    let out = format!("{stem}{ext}");
-    if out.is_empty() {
-        fallback.to_string()
-    } else {
-        out
+    let stem = stem[..end].trim_end_matches(['.', ' ']);
+    // Truncation can turn CONx into CON, or leave only the extension.
+    if stem.is_empty() || device_name().is_match(stem) {
+        return fallback.to_owned();
     }
+    format!("{stem}{ext}")
 }
 
 /// `name` with `-number` before its extension; 0 is the bare name.
