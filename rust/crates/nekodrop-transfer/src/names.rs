@@ -3,6 +3,7 @@
 use regex::Regex;
 use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub const MAX_NAME_UNITS: usize = 255;
 pub const MAX_NAME_ATTEMPTS: u32 = 10_000;
@@ -104,8 +105,29 @@ pub fn numbered(name: &str, number: u32) -> String {
     if number == 0 {
         return name.to_string();
     }
+    let suffix = format!("-{number}");
+    let budget = MAX_NAME_UNITS - suffix.len();
     let (stem, ext) = split_ext(name);
-    format!("{stem}-{number}{ext}")
+    if name.len() <= budget || utf16_len(name) <= budget {
+        return format!("{stem}{suffix}{ext}");
+    }
+    // If the extension alone would consume the budget, number the entire
+    // component instead of losing the stem or inventing a shorter extension.
+    let ext_units = utf16_len(ext);
+    let (stem, ext, mut left) = if ext_units >= budget {
+        (name, "", budget)
+    } else {
+        (stem, ext, budget - ext_units)
+    };
+    let mut end = 0;
+    for cluster in stem.graphemes(true) {
+        let Some(rest) = left.checked_sub(utf16_len(cluster)) else {
+            break;
+        };
+        left = rest;
+        end += cluster.len();
+    }
+    format!("{}{suffix}{ext}", &stem[..end])
 }
 
 /// Unicode case folding close enough for comparing stored names.

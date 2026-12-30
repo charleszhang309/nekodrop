@@ -4758,6 +4758,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "unicode-normalization",
+ "unicode-segmentation",
  "windows-sys 0.59.0",
 ]
 
