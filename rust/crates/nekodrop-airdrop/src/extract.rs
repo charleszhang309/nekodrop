@@ -474,6 +474,46 @@ mod tests {
     }
 
     #[test]
+    fn long_live_photo_checks_the_final_stem_in_both_orders() {
+        let stem = "a".repeat(names::MAX_NAME_UNITS - ".HEIC".len());
+        let prefix = &stem[..stem.len() - "-1".len()];
+        for movie_first in [false, true] {
+            let dir = scratch("long-live");
+            let original = dir.join(format!("{stem}.MOV"));
+            let occupied = dir.join(format!("{prefix}-1.HEIC"));
+            std::fs::write(&original, b"old video").unwrap();
+            std::fs::write(&occupied, b"old photo").unwrap();
+            let mut w = Writer::new();
+            let mut archive = Vec::new();
+            let mut pair = [("HEIC", b'p'), ("MOV", b'v')];
+            if movie_first {
+                pair.reverse();
+            }
+            for (ext, byte) in pair {
+                let path = format!("./album.pvt/{stem}.{ext}");
+                w.member(&mut archive, &path, cpio::FILE_MODE, 1, 0).unwrap();
+                archive.push(byte);
+            }
+            w.finish(&mut archive).unwrap();
+            let mut body = Vec::new();
+            let mut encoder = Encoder::new();
+            encoder.push(&archive, &mut body);
+            encoder.finish(&mut body);
+            let mut x = Extractor::new(&dir, 1 << 30, true);
+            x.feed(&body).unwrap();
+            let stored = x.finish().unwrap();
+            let photo = format!("{prefix}-2.HEIC");
+            let movie = format!("{prefix}-2.MOV");
+            assert_eq!(live_photos(&stored), [[photo.clone(), movie.clone()]]);
+            assert_eq!(std::fs::read(dir.join(photo)).unwrap(), b"p");
+            assert_eq!(std::fs::read(dir.join(movie)).unwrap(), b"v");
+            assert_eq!(std::fs::read(original).unwrap(), b"old video");
+            assert_eq!(std::fs::read(occupied).unwrap(), b"old photo");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
     fn live_photo_with_dotted_stem_uses_one_free_number_for_both_files() {
         let dir = scratch("dotted-live");
         std::fs::write(dir.join("trip.01.jpg"), b"old photo").unwrap();
