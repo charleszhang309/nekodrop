@@ -52,6 +52,29 @@ fn incoming_names() {
     );
 }
 #[test]
+fn incoming_boundary_keeps_whole_graphemes() {
+    let budget = 199 - ".txt".len();
+    for cluster in ["👩‍💻", "👍🏽", "🇨🇳", "❤️", "x\u{301}"] {
+        let prefix = "a".repeat(budget - cluster.encode_utf16().count());
+        let exact = format!("{prefix}{cluster}x.txt");
+        assert_eq!(sanitize_incoming_name(&exact), format!("{prefix}{cluster}.txt"));
+        let over = format!("{prefix}b{cluster}.txt");
+        let expected = format!("{prefix}b.txt");
+        assert_eq!(sanitize_incoming_name(&over), expected);
+        assert_eq!(sanitize_incoming_relative_path(&format!("album/{over}")).1, expected);
+    }
+}
+
+#[test]
+fn incoming_boundary_uses_fallback_after_trimming() {
+    let padded = ".".repeat(199) + &"a".repeat(52);
+    assert_eq!(sanitize_incoming_name(&padded), "file");
+    let huge = format!("x{}.txt", "\u{301}".repeat(200));
+    assert_eq!(sanitize_incoming_name_with_fallback(&huge, "received"), "received");
+    assert_eq!(sanitize_incoming_name_with_fallback(&huge, ""), "");
+}
+
+#[test]
 fn missing_prefixes_and_escape() {
     let dir = temp();
     let root = dir.path().join("inner");
