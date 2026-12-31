@@ -293,18 +293,11 @@ pub fn sanitize_incoming_name_with_fallback(raw: &str, fallback: &str) -> String
         } else {
             extension
         };
-        let mut keep = (MAX_NAME_LEN - 1).saturating_sub(utf16_len(&extension));
-        let stem: String = name
-            .chars()
-            .take_while(|c| {
-                if c.len_utf16() > keep {
-                    return false;
-                }
-                keep -= c.len_utf16();
-                true
-            })
-            .collect();
-        let stem = stem.trim_end_matches(is_trailing_pad);
+        let keep = (MAX_NAME_LEN - 1).saturating_sub(utf16_len(&extension));
+        let stem = fit_stem(&name, keep).trim_end_matches(is_trailing_pad);
+        if stem.is_empty() {
+            return fallback.to_owned();
+        }
         name = format!("{stem}{extension}");
     }
 
