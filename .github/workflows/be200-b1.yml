@@ -1,0 +1,23 @@
+name: BE200 isolated B1
+on:
+  push:
+    branches: [experiment/be200-kept-ba]
+permissions:
+  contents: read
+jobs:
+  radio:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cmake -S iwxradio -B out -A x64
+      - run: cmake --build out --config Release --parallel 3 --target winawdl_radio iwx_selftest
+      - run: ./out/Release/iwx_selftest.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: be200-b1
+          path: |
+            out/Release/winawdl_radio.exe
+            out/Release/iwx_selftest.exe
+          if-no-files-found: error
