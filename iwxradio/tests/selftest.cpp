@@ -1738,6 +1738,14 @@ int main(int argc, char **argv) {
 
   /* Experimental A-MPDU send fallback (#4): trip only after two full windows
    * with zero Block Acks and >= 64 single-frame completions. */
+  // Observed BE200 trace: 39 old singles, 132 submitted, 46 queued.
+  CHECK(awdl::ba_tx_stalled_as_singles(132, 0, 86), "fresh and other cards retain fallback");
+  CHECK(!awdl::ba_tx_stalled_as_singles(132, 0, 86, true), "BE200 kept send owns its window");
+  CHECK(awdl::ba_completed_since(132 - 39, 46) == 47, "exclude old and pending frames");
+  CHECK(awdl::ba_completed_since(2, 9) == 0, "old queued frames cannot wrap");
+  CHECK(awdl::ba_tx_kept_send_check(awdl::ba_completed_since(300, 45), 0) == awdl::KeptSendCheck::Wait, "wait at 255 completions");
+  CHECK(awdl::ba_tx_kept_send_check(awdl::ba_completed_since(300, 44), 0) == awdl::KeptSendCheck::Stalled, "fallback at 256 completions");
+  CHECK(awdl::ba_tx_kept_send_check(awdl::ba_completed_since(300, 44), 1) == awdl::KeptSendCheck::Acked, "late ack wins");
   CHECK(!awdl::ba_tx_stalled_as_singles(127, 0, 127), "no-BA fallback waits for 128 frames");
   CHECK(!awdl::ba_tx_stalled_as_singles(128, 0, 63), "no-BA fallback waits for 64 single completions");
   CHECK(!awdl::ba_tx_stalled_as_singles(256, 1, 200), "no-BA fallback stays quiet once any Block Ack arrives");

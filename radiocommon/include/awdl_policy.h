@@ -601,7 +601,11 @@ inline uint64_t ba_tx_retry_us(uint32_t stalls, uint64_t now_us) {
  * queue; fall back to the single-frame queue instead of crawling at ~40 KB/s. */
 constexpr uint64_t kBaTxNoBaFallbackFrames = 128;
 constexpr uint64_t kBaTxNoBaFallbackSingles = 64;
-inline bool ba_tx_stalled_as_singles(uint64_t frames, uint64_t notifs, uint64_t singles) {
+// A BE200 kept session can start with zero historical BA notifications.
+// Its per-send watchdog owns fallback until that observation finishes.
+inline bool ba_tx_stalled_as_singles(uint64_t frames, uint64_t notifs, uint64_t singles,
+                                     bool observing_kept_be200 = false) {
+  if (observing_kept_be200) return false;
   return notifs == 0 && frames >= kBaTxNoBaFallbackFrames && singles >= kBaTxNoBaFallbackSingles;
 }
 
@@ -611,6 +615,9 @@ inline bool ba_tx_stalled_as_singles(uint64_t frames, uint64_t notifs, uint64_t 
  * the A-MPDU queue, at least one must have been acked, or the peer has
  * dropped its side of the session. */
 constexpr uint64_t kBaTxKeptCheckFrames = 256;
+inline uint64_t ba_completed_since(uint64_t submitted, uint64_t pending) {
+  return submitted > pending ? submitted - pending : 0;
+}
 enum class KeptSendCheck { Wait, Acked, Stalled };
 inline KeptSendCheck ba_tx_kept_send_check(uint64_t frames_since, uint64_t acked_since) {
   if (acked_since) return KeptSendCheck::Acked;

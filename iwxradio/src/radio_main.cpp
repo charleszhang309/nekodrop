@@ -743,9 +743,11 @@ int main(int argc, char **argv) {
     if constexpr (std::is_same_v<Dev, IwxDevice>) bz_card = dev.bz_card();
     /* An agreed TX Block Ack session is kept between sends where the card
      * needs it (BE200, and the BE201 TX A-MPDU path). */
-    bool keep_ba_session = false;
+    bool keep_ba_session = false, be200_watch = false;
     if constexpr (std::is_same_v<Dev, IwxDevice>) {
       keep_ba_session = dev.card().mld_agg_keep_session;
+      be200_watch = keep_ba_session && dev.card().be200_shared_tx;
+      if (be200_watch) log_line("BE200 experiment B1: kept session completion watchdog");
       be201_tx = dev.be201_txagg();
       if (be201_tx) keep_ba_session = true;
     }
@@ -1935,6 +1937,7 @@ int main(int argc, char **argv) {
          * later idle line (#4). */
         if (was_bulk && !agg.bulk.bulk && agg.step != Agg::Off) log_agg_snapshot();
         if (keep_ba_session && !was_bulk && agg.bulk.bulk && agg.step == Agg::Agreed &&
+            (!be200_watch || !agg.kept_check) &&
             (!be201_tx || (!agg.kept_check && dev.agg_stats().acked))) {
           const auto &a = dev.agg_stats();
           agg.kept_check = true;
@@ -2148,8 +2151,12 @@ int main(int argc, char **argv) {
           }
           if (agg.step == Agg::Agreed && agg.kept_check) {
             const auto check = awdl::ba_tx_kept_send_check(
-                a.frames - agg.kept_frames - (be201_tx ? dev.agg_queued() : 0), a.acked - agg.kept_acked);
+                awdl::ba_completed_since(a.frames - agg.kept_frames,
+                                         (be201_tx || be200_watch) ? dev.agg_queued() : 0),
+                a.acked - agg.kept_acked);
             if (check == awdl::KeptSendCheck::Acked) {
+              if (be200_watch) log_line("BE200 B1: Block Ack on kept send after " +
+                                        std::to_string(a.frames - agg.kept_frames) + " submitted frames");
               agg.kept_check = false;
               demand.acked(agg.peer);
             } else if (check == awdl::KeptSendCheck::Stalled) {
@@ -2172,7 +2179,8 @@ int main(int argc, char **argv) {
           if (agg.step == Agg::Agreed &&
               (be201_tx ? be201::stalled(dev.agg_using_he80(), a.frames - dev.agg_queued(), a.acked)
                         : awdl::ba_tx_stalled_as_singles(a.frames - agg.agree_frames, a.notifs - agg.agree_notifs,
-                                                         a.singles - agg.agree_singles))) {
+                                                         a.singles - agg.agree_singles,
+                                                         be200_watch && agg.kept_check))) {
             char detail[160];
             std::snprintf(detail, sizeof(detail),
                           "no Block Acks after %llu frames (%llu singles: %llu ok, %llu failed, last fail 0x%04x, rate 0x%08x); falling back to single-frame queue",
