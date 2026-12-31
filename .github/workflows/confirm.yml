@@ -21,6 +21,13 @@ jobs:
           shared-key: confirm-ui
       - name: Run GPUI tests
         run: cargo test --locked --manifest-path rust/Cargo.toml -p nekodrop-gpui
+      - name: Build clean GPUI candidate
+        run: cargo build --locked --manifest-path rust/Cargo.toml -p nekodrop-gpui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpui-candidate
+          path: rust/target/debug/nekodrop-gpui.exe
+          retention-days: 3
       - name: Build isolated demo of the actual confirmation dialog
         if: always()
         shell: pwsh
@@ -40,12 +47,14 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           Copy-Item rust/target/debug/nekodrop-gpui.exe confirm-demo.exe
       - name: Capture dark and light dialogs
+        if: always()
         shell: pwsh
         run: |
           $env:LOCALAPPDATA="$env:RUNNER_TEMP/confirm-test"
           $env:APPDATA=$env:LOCALAPPDATA
           $lines=Get-Content scripts/test-windows-accessibility.ps1
           $CaptureDir='captures'
+          if (!(Test-Path .\confirm-demo.exe)) {throw 'missing demo'}
           foreach($Mode in 'dark','light') {
             $arguments="--demo --locale=zh-CN --$Mode"
             $proc=Start-Process -FilePath .\confirm-demo.exe -ArgumentList $arguments -PassThru
@@ -56,9 +65,9 @@ jobs:
                 if($proc.HasExited){throw "demo exited $($proc.ExitCode)"}
                 if($proc.MainWindowHandle -ne 0){break}
               }
-              if($Mode -eq 'dark'){ & ([scriptblock]::Create(($lines[34..44] -join "`n"))) }
+              if($Mode -eq 'dark'){ & ([scriptblock]::Create(($lines[34..43] -join "`n"))) }
               Start-Sleep -Seconds 2
-              & ([scriptblock]::Create(($lines[45..57] -join "`n")))
+              & ([scriptblock]::Create(($lines[44..57] -join "`n")))
             } finally {
               if(!$proc.HasExited){$proc.Kill()}
             }
