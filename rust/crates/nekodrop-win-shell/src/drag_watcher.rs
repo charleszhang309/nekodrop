@@ -11,14 +11,14 @@ use windows::Win32::Foundation::{BOOL, HWND, POINT};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::SHQueryUserNotificationState;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
+    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
     IsWindowVisible, EVENT_SYSTEM_CAPTUREEND, EVENT_SYSTEM_CAPTURESTART,
     EVENT_SYSTEM_DRAGDROPSTART, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART,
     GUITHREADINFO, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
-const CANDIDATE_MOVE_PX: i32 = 24;
-const CANDIDATE_DELAY_MS: u128 = 80;
+const CANDIDATE_MOVE_PX: i32 = 6;
+const CANDIDATE_DELAY_MS: u128 = 24;
 
 pub fn is_drag_image_class(name: &str) -> bool {
     matches!(name, "SysDragImage" | "DragWindow")
@@ -55,9 +55,18 @@ fn class_name_of(hwnd: HWND) -> String {
 }
 
 fn has_visible_sys_drag_image() -> bool {
+    // A hidden drag image from an earlier shell operation may be first in Z order.
     unsafe {
-        if let Ok(hwnd) = FindWindowW(windows::core::w!("SysDragImage"), None) {
-            return !hwnd.0.is_null() && IsWindowVisible(hwnd) != BOOL(0);
+        for class in [windows::core::w!("SysDragImage"), windows::core::w!("DragWindow")] {
+            let mut after = HWND::default();
+            for _ in 0..32 {
+                let Ok(hwnd) = windows::Win32::UI::WindowsAndMessaging::FindWindowExW(
+                    HWND::default(), after, class, None,
+                ) else { break };
+                if hwnd.0.is_null() || hwnd == after { break; }
+                if IsWindowVisible(hwnd) != BOOL(0) { return true; }
+                after = hwnd;
+            }
         }
     }
     false
@@ -259,7 +268,7 @@ unsafe extern "system" fn win_event_proc(
     });
 }
 
-/// STA-thread global drag watcher driven by `SetWinEventHook` + 60 ms poll tick.
+/// STA-thread global drag watcher driven by `SetWinEventHook` + host poll tick.
 pub struct DragWatcher {
     inner: Rc<RefCell<WatcherInner>>,
     hooks: [HWINEVENTHOOK; 3],
@@ -323,6 +332,20 @@ impl DragWatcher {
         };
 
         Self { inner, hooks }
+    }
+
+    // Recover a missed capture notification, but never infer a drag from
+    // button state alone (selection, window resize and scrolling use it too).
+    pub fn recover_drag(&self) {
+        if !any_drag_button_down() { return; }
+        if let Ok(mut g) = self.inner.try_borrow_mut() {
+            if !g.disposed && !g.active && !g.moving()
+                && (has_visible_sys_drag_image() || is_ole_capture_active(0))
+                && !g.is_suppressed()
+            {
+                g.activate_drag();
+            }
+        }
     }
 
     pub fn needs_poll(&self) -> bool {
