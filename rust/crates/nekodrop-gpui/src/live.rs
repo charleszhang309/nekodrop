@@ -59,6 +59,22 @@ struct Desktop {
     staged: Mutex<Vec<String>>,
 }
 
+fn append_staged(staged: &mut Vec<String>, files: Vec<String>) {
+    for path in files {
+        if !staged.contains(&path) {
+            staged.push(path);
+        }
+    }
+}
+
+#[test]
+fn dragfloat_appends_files_without_replacing_or_duplicating_previous_drops() {
+    let mut staged = Vec::new();
+    append_staged(&mut staged, vec!["a".into()]);
+    append_staged(&mut staged, vec!["b".into(), "a".into()]);
+    assert_eq!(staged, ["a", "b"]);
+}
+
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub links: nekodrop_core::linked_devices::Book,
@@ -1644,12 +1660,7 @@ async fn run(
                         if files.is_empty() {
                             s.error = L::t("clip.nothingToSend")
                         } else {
-                            let mut staged = d.staged.lock().unwrap();
-                            for path in files {
-                                if !staged.contains(&path) {
-                                    staged.push(path)
-                                }
-                            }
+                            append_staged(&mut d.staged.lock().unwrap(), files);
                         }
                     }
                     Action::Feedback(reply) => {

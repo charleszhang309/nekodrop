@@ -17,8 +17,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
-const CANDIDATE_MOVE_PX: i32 = 6;
-const CANDIDATE_DELAY_MS: u128 = 24;
+const CANDIDATE_MOVE_PX: i32 = 24;
+const CANDIDATE_DELAY_MS: u128 = 80;
 
 pub fn is_drag_image_class(name: &str) -> bool {
     matches!(name, "SysDragImage" | "DragWindow")
@@ -54,6 +54,13 @@ fn class_name_of(hwnd: HWND) -> String {
     }
 }
 
+// Fallback polling does not inherit WINEVENT_SKIPOWNPROCESS.
+fn external_window(hwnd: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)); }
+    pid != 0 && pid != std::process::id()
+}
+
 fn has_visible_sys_drag_image() -> bool {
     // A hidden drag image from an earlier shell operation may be first in Z order.
     unsafe {
@@ -64,7 +71,7 @@ fn has_visible_sys_drag_image() -> bool {
                     HWND::default(), after, class, None,
                 ) else { break };
                 if hwnd.0.is_null() || hwnd == after { break; }
-                if IsWindowVisible(hwnd) != BOOL(0) { return true; }
+                if IsWindowVisible(hwnd) != BOOL(0) && external_window(hwnd) { return true; }
                 after = hwnd;
             }
         }
@@ -79,7 +86,8 @@ fn has_ole_capture_on_thread(tid: u32) -> bool {
     };
     unsafe {
         if GetGUIThreadInfo(tid, &mut info).is_ok() && !info.hwndCapture.0.is_null() {
-            return is_ole_capture_class(&class_name_of(info.hwndCapture));
+            return external_window(info.hwndCapture)
+                && is_ole_capture_class(&class_name_of(info.hwndCapture));
         }
     }
     false
@@ -339,11 +347,14 @@ impl DragWatcher {
     pub fn recover_drag(&self) {
         if !any_drag_button_down() { return; }
         if let Ok(mut g) = self.inner.try_borrow_mut() {
-            if !g.disposed && !g.active && !g.moving()
-                && (has_visible_sys_drag_image() || is_ole_capture_active(0))
-                && !g.is_suppressed()
-            {
+            if g.disposed || g.active || g.candidate || g.moving() || g.is_suppressed() {
+                return;
+            }
+            if has_visible_sys_drag_image() {
                 g.activate_drag();
+            } else if is_ole_capture_active(0) {
+                // Capture by itself is not enough: apply the normal movement/time gates.
+                g.begin_candidate(0);
             }
         }
     }
