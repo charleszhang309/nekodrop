@@ -1,0 +1,37 @@
+name: DragFloat 391 standalone client
+on:
+  push:
+    branches: [fix/dragfloat-391]
+    paths: ['rust/**', '.github/workflows/dragfloat-test.yml']
+permissions:
+  contents: read
+jobs:
+  client:
+    if: github.repository == 'charleszhang309/nekodrop'
+    runs-on: windows-2025
+    timeout-minutes: 70
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: rust
+          shared-key: dragfloat-391
+          cache-bin: 'false'
+          cache-on-failure: 'true'
+      - name: Test native drop handling
+        run: cargo test --manifest-path rust/Cargo.toml --release --locked -p nekodrop-win-shell --lib dragfloat
+      - name: Compile GPUI
+        run: cargo build --manifest-path rust/Cargo.toml --release --locked -p nekodrop-gpui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dragfloat-client
+          path: rust/target/release/nekodrop-gpui.exe
+          retention-days: 5
+          if-no-files-found: error
