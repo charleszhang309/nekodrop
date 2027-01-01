@@ -347,12 +347,16 @@ impl DragWatcher {
     pub fn recover_drag(&self) {
         if !any_drag_button_down() { return; }
         if let Ok(mut g) = self.inner.try_borrow_mut() {
-            if g.disposed || g.active || g.candidate || g.moving() || g.is_suppressed() {
+            if g.disposed || g.active || g.candidate || g.moving() {
                 return;
             }
-            if has_visible_sys_drag_image() {
+            let image = has_visible_sys_drag_image();
+            if (!image && !is_ole_capture_active(0)) || g.is_suppressed() {
+                return;
+            }
+            if image {
                 g.activate_drag();
-            } else if is_ole_capture_active(0) {
+            } else {
                 // Capture by itself is not enough: apply the normal movement/time gates.
                 g.begin_candidate(0);
             }

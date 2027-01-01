@@ -40,6 +40,7 @@ const END_DRAG: u32 = WM_APP + 214;
 const STAGED: u32 = WM_APP + 215;
 const LEAVE_DROP: u32 = WM_APP + 220;
 const INVALID_DROP: u32 = WM_APP + 221;
+const DIRECT_DROP: u32 = WM_APP + 222;
 const RECOVERY_TIMER: usize = 42;
 const RELEASE_GRACE_MS: u128 = 360;
 const ERROR_MS: u128 = 1800;
@@ -132,7 +133,7 @@ type Emit = Arc<dyn Fn(ShellEvent) + Send + Sync>;
 type Hotspots = Arc<std::sync::Mutex<Vec<(RECT, String)>>>;
 struct Target(isize, Emit, Hotspots);
 impl Target {
-    fn emit_drop(&self, items: Vec<String>, pt: POINT) {
+    fn emit_drop(&self, items: Vec<String>, pt: POINT) -> u32 {
         let target_ids = self
             .2
             .lock()
@@ -141,10 +142,9 @@ impl Target {
             .filter(|(r, _)| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom)
             .map(|(_, id)| id.clone())
             .collect::<Vec<_>>();
-        (self.1)(ShellEvent::DragFloatSend {
-            target_ids,
-            items,
-        });
+        let message = if target_ids.is_empty() { STAGED } else { DIRECT_DROP };
+        (self.1)(ShellEvent::DragFloatSend { target_ids, items });
+        message
     }
 }
 impl DropCallback for Target {
@@ -167,8 +167,7 @@ impl DropCallback for Target {
             post(self.0, INVALID_DROP);
             return DROPEFFECT_NONE;
         }
-        self.emit_drop(data.items, pt);
-        post(self.0, STAGED);
+        post(self.0, self.emit_drop(data.items, pt));
         DROPEFFECT_COPY
     }
 }
@@ -257,6 +256,29 @@ fn drag_panel(current: Option<Panel>) -> Option<Panel> {
 
 fn expire_drag(kind: Panel, elapsed_ms: u128, held: bool) -> bool {
     matches!(kind, Panel::Pill | Panel::Expand) && !held && elapsed_ms >= RELEASE_GRACE_MS
+}
+
+// A press outside the card may still turn into a drag. Decide on release,
+// and disarm the pending click as soon as either WinEvent or OLE sees a drag.
+#[derive(Default)]
+struct OutsideClick {
+    down: bool,
+    pending: bool,
+}
+
+impl OutsideClick {
+    fn drag(&mut self) {
+        self.down = true;
+        self.pending = false;
+    }
+
+    fn tick(&mut self, down: bool, outside: bool) -> bool {
+        if down && !self.down {
+            self.pending = outside;
+        }
+        self.down = down;
+        !down && std::mem::take(&mut self.pending) && outside
+    }
 }
 
 struct Popup {
@@ -1073,6 +1095,7 @@ fn run(
         let started = std::time::Instant::now();
         let mut shown = started;
         let mut timer_running = false;
+        let mut outside_click = OutsideClick::default();
         let mut feedback = Feedback::Idle;
         let mut feedback_at = started;
         let mut released = None::<std::time::Instant>;
@@ -1170,6 +1193,7 @@ fn run(
                     }
                     PILL if settings.drag_float_window && any_drag_button_down() && moving.is_none() => {
                         released = None;
+                        outside_click.drag();
                         show = drag_panel(panel.as_ref().map(|p| p.kind));
                         if show == Some(Panel::Pill) {
                             emit(ShellEvent::DragFloatLookingChanged(true));
@@ -1180,6 +1204,7 @@ fn run(
                     }
                     EXPAND | INVALID_DROP | LEAVE_DROP => {
                         if let Some(p) = panel.as_ref().filter(|p| !matches!(p.kind, Panel::Menu | Panel::Modes)) {
+                            outside_click.drag();
                             feedback_at = std::time::Instant::now();
                             feedback = match msg.message {
                                 EXPAND => Feedback::Ready,
@@ -1192,10 +1217,16 @@ fn run(
                             } else { p.kind });
                         }
                     }
-                    STAGED => {
+                    STAGED | DIRECT_DROP => {
+                        outside_click.drag();
                         feedback = Feedback::Idle;
                         released = None;
-                        show = Some(Panel::Staged);
+                        if msg.message == STAGED || panel.as_ref().is_some_and(|p| p.kind == Panel::Staged) {
+                            // Direct delivery must not discard an already visible file list.
+                            show = Some(Panel::Staged);
+                        } else {
+                            hide = panel.as_ref().is_some_and(|p| matches!(p.kind, Panel::Pill | Panel::Expand));
+                        }
                     }
                     END_DRAG => {
                         released = Some(std::time::Instant::now());
@@ -1430,15 +1461,13 @@ fn run(
                                 let elapsed = at.elapsed().as_millis();
                                 expire_drag(p.kind, elapsed, held) && feedback != Feedback::Invalid
                             });
-                            hide = expired || moving.is_none()
-                                && (hit.is_none()
-                                    && left_button_down()
-                                    && (matches!(p.kind, Panel::Menu | Panel::Modes)
-                                        || p.kind == Panel::Staged
-                                            && !settings.drag_float_pinned
-                                            && !watcher.needs_poll()))
-                                || (matches!(p.kind, Panel::Menu | Panel::Modes)
-                                    && shown.elapsed().as_secs() > 30);
+                            let down = left_button_down();
+                            let outside = hit.is_none() && moving.is_none();
+                            hide = expired || match p.kind {
+                                Panel::Menu | Panel::Modes => (outside && down) || shown.elapsed().as_secs() > 30,
+                                Panel::Staged => outside_click.tick(down, outside && !settings.drag_float_pinned),
+                                _ => false,
+                            };
                         }
                     }
                     m if m == RESTORE_TRAY || taskbar_restart(m, explorer) => {
@@ -1537,6 +1566,7 @@ fn run(
                     selected.clear();
                 }
                 panel = None;
+                outside_click = OutsideClick::default();
                 released = None;
                 feedback = Feedback::Idle;
                 if registered {
@@ -1842,12 +1872,12 @@ mod menu_tests {
         assert!(!p.should_expand(Feedback::Ready, DEFAULT_HOVER_MS - 1));
         assert!(p.should_expand(Feedback::Ready, DEFAULT_HOVER_MS));
         p.update_targets(&mut target.2.lock().unwrap());
-        target.emit_drop(vec!["a".into()], point);
+        assert_eq!(target.emit_drop(vec!["a".into()], point), DIRECT_DROP);
         assert!(matches!(rx.try_recv(), Ok(ShellEvent::DragFloatSend { target_ids, .. })
             if target_ids == ["one", "two"]));
         p.kind = Panel::Expand;
         p.update_targets(&mut target.2.lock().unwrap());
-        target.emit_drop(vec!["b".into()], point);
+        assert_eq!(target.emit_drop(vec!["b".into()], point), STAGED);
         assert!(matches!(rx.try_recv(), Ok(ShellEvent::DragFloatSend { target_ids, items })
             if target_ids.is_empty() && items == ["b"]));
     }
@@ -1859,7 +1889,7 @@ mod menu_tests {
         for (kind, file) in [(Panel::Pill, "a"), (Panel::Staged, "b")] {
             p.kind = kind;
             p.update_targets(&mut target.2.lock().unwrap());
-            target.emit_drop(vec![file.into()], POINT { x: p.x + 1, y: p.y + 1 });
+            assert_eq!(target.emit_drop(vec![file.into()], POINT { x: p.x + 1, y: p.y + 1 }), STAGED);
             assert!(matches!(rx.try_recv(), Ok(ShellEvent::DragFloatSend { target_ids, items })
                 if target_ids.is_empty() && items == [file]));
         }
@@ -1875,6 +1905,19 @@ mod menu_tests {
         assert!(Feedback::Ready.after_tick(ERROR_MS, false) == Feedback::Ready);
     }
 
+    #[test]
+    fn dragfloat_outside_press_waits_for_late_drag_detection() {
+        let mut click = OutsideClick::default();
+        for _ in 0..6 {
+            assert!(!click.tick(true, true));
+        }
+        click.drag();
+        assert!(!click.tick(true, true));
+        assert!(!click.tick(false, true));
+        assert!(!click.tick(true, true));
+        assert!(click.tick(false, true));
+        assert!(!click.tick(false, true));
+    }
     #[test]
     fn dragfloat_reuses_staged_panel_without_replacing_menus() {
         assert!(drag_panel(None) == Some(Panel::Pill));
